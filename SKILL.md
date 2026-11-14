@@ -17,12 +17,12 @@ description: 分层校对文章，并把建议放进一张全文可编辑的修�
 
 - 模式：user-invoked
 - 应该触发于："检查一下这篇文章""校对一下这篇文章""帮我校对一下""校稿"
-- 不应该触发于：润色/改写文章、视频口播稿精炼（已有 `script-refiner`）、翻译
+- 不应该触发于：润色/改写文章、视频口播稿精炼（归 `video-idea-system` 的念稿审阅面）、翻译。校对口播稿仍归本 Skill，精炼与创意角度不归
 
 ## 与相邻 Skill 的关系
 
 - **上游**：`research` / `wiki-builder` 产出的资料与笔记、任何已成稿的中文文章。
-- **不在本 Skill 里**：视频口播稿精炼与创意角度（`script-refiner`）、那条片的流程与判断（`video-idea-system`）、逐页 PPT 文案（`planners-bypage`）。
+- **不在本 Skill 里**：视频口播稿精炼与创意角度（`video-idea-system` 的 Step 2 与念稿审阅面）、那条片的流程与判断（`video-idea-system`）、逐页 PPT 文案（`planners-bypage`）。
 - **消费公共件 `planners-review-core`**：审阅面走它的契约（`review-surface.json` + 桥 + 宿主），样式用它的 **DSH 设计令牌**（页面跑在不透明源 iframe 里，令牌只能随页面内联，所以编辑时只存一份、由生成器内联）。LOGO 也从公共件取（`assets/review-ui/logics-mark.svg`）。**页面只写一份**：DSH 侧栏、没插件时的本地宿主、双击打开（退回复制回对话）三种场合跑的是同一份 `index.html`。
 - **公共件要平铺在同一个 skills 根下**（`publish_skills.py` 发布后即是）；找不到时生成器会报错并给出候选路径，不会静默降级。
 - **记忆边界**：`references/memory.md` 只存与本 Skill 相关的用户风格偏好；工作区级通用记忆归 `CLAUDE.md` / `AGENTS.md`（见该文件开头）。
