@@ -5,8 +5,10 @@
   var ITEMS = DATA.items;
   var BLOCKS = DATA.blocks;
   var ORDER = DATA.order;
-  var LAYER_NAME = { l1: 'L1 机械性', l2: 'L2 语法表达', l3: 'L3 事实存疑' };
-  var LAYER_DESC = { l1: '错别字 · 标点 · 的地得', l2: '语法 · 搭配 · 语序', l3: '事实 · 引文 · 专名' };
+  var BLOCK_MAP = {};
+  BLOCKS.forEach(function (b) { BLOCK_MAP[b.id] = b; });
+
+  var LAYER_NAME = { l1: '字词标点', l2: '表达建议', l3: '事实存疑' };
   var STORE_KEY = 'editor-proofread:' + DATA.dataVersion;
 
   var state = {
@@ -17,14 +19,14 @@
     activeItem: null,
     dirty: false,
     restored: false,
-    bridgeReady: false,
+    submitted: false,
     draftSavedAt: '',
   };
   var review = null;
   var draftTimer = null;
   var statusTimer = null;
   var toastTimer = null;
-  var booted = false;
+  var activePopoverTarget = null;
 
   function $(id) { return document.getElementById(id); }
   function docNode() { return $('doc'); }
@@ -42,61 +44,127 @@
     return text.length > size ? text.slice(0, size) + '…' : text;
   }
   function itemOf(id) { return ITEMS[id] || null; }
-
-  function itemTitle(item) {
-    var extra = item.layer === 'l3'
-      ? (item.reason || '') + (item.direction ? ' 查证：' + item.direction : '')
-      : (item.note || '');
-    return (item.tag || '') + (extra ? ' · ' + extra : '');
-  }
+  function blockOf(id) { return BLOCK_MAP[id] || null; }
 
   function tokenHtml(kind, id, text) {
-    var item = itemOf(id);
-    var label = item ? itemTitle(item) : '';
-    var prefix = kind === 'del' ? '修改前 · 点一下＝不改（保留原文）；⌥ 反向' : kind === 'ins' ? '修改后 · 点一下＝同意修改；⌥ 反向' : '点一下标记要查证';
     return '<span class="ai-' + kind + '" data-ai-id="' + esc(id) + '" data-kind="' + kind
-      + '" contenteditable="false" role="button" tabindex="0" autocomplete="off"'
-      + ' title="' + esc(prefix + (label ? ' · ' + label : '')) + '">' + esc(text) + '</span>';
+      + '" contenteditable="false" role="button" tabindex="0" autocomplete="off">' + esc(text) + '</span>';
   }
 
-  function runsHtml(block) {
+  function runsHtml(runs) {
     var html = '';
-    (block.runs || []).forEach(function (run) {
+    (runs || []).forEach(function (run) {
       if (run.i) { html += tokenHtml('ins', run.i, run.t); return; }
       if (run.d) { html += tokenHtml('del', run.d, run.t); return; }
       var text = esc(run.t);
       (run.x || []).forEach(function (ctxId) {
         text = '<span class="ai-check" data-ai-id="' + esc(ctxId) + '" data-kind="check"'
-          + ' contenteditable="false" role="button" tabindex="0"'
-          + ' title="' + esc('点一下标记要查证 · ' + itemTitle(itemOf(ctxId) || {})) + '">' + text + '</span>';
+          + ' contenteditable="false" role="button" tabindex="0">' + text + '</span>';
       });
       html += text;
     });
     return html;
   }
 
+  function tableHtml(block) {
+    var rows = block.rows || [];
+    var thead = '';
+    var tbody = '';
+    rows.forEach(function (row, rIdx) {
+      if (row.isSep) return;
+      var cellTag = rIdx === 0 ? 'th' : 'td';
+      var rowHtml = '<tr>' + (row.cells || []).map(function (cell, cIdx) {
+        return '<' + cellTag + ' data-row-index="' + rIdx + '" data-cell-index="' + cIdx + '">'
+          + runsHtml(cell.runs) + '</' + cellTag + '>';
+      }).join('') + '</tr>';
+      if (rIdx === 0) thead += rowHtml;
+      else tbody += rowHtml;
+    });
+    return '<table class="doc-table" data-block-id="' + esc(block.id) + '" data-kind="table">'
+      + (thead ? '<thead>' + thead + '</thead>' : '')
+      + (tbody ? '<tbody>' + tbody + '</tbody>' : '')
+      + '</table>';
+  }
+
   function blockHtml(block) {
     if (block.kind === 'hr') {
-      return '<div class="doc-divider" contenteditable="false" data-block-id="' + esc(block.id) + '">◆</div>';
+      return '<div class="doc-divider" contenteditable="false" data-block-id="' + esc(block.id) + '" data-kind="hr">◆</div>';
     }
-    var tag = /^h[1-6]$/.test(block.kind) ? block.kind : block.kind === 'quote' ? 'blockquote' : block.kind === 'li' ? 'div' : 'p';
-    var cls = block.kind === 'li' ? ' class="doc-li"' : '';
-    return '<' + tag + cls + ' data-block-id="' + esc(block.id) + '">' + runsHtml(block) + '</' + tag + '>';
+    if (block.kind === 'code') {
+      var langLabel = block.lang ? '<span class="doc-code-lang">' + esc(block.lang) + '</span>' : '';
+      return '<pre class="doc-code" contenteditable="false" data-block-id="' + esc(block.id) + '" data-kind="code">'
+        + langLabel + '<code>' + esc(block.code || '') + '</code></pre>';
+    }
+    if (block.kind === 'image') {
+      var caption = block.alt ? '<figcaption>' + esc(block.alt) + '</figcaption>' : '';
+      return '<figure class="doc-img" contenteditable="false" data-block-id="' + esc(block.id) + '" data-kind="image">'
+        + '<img src="' + esc(block.src) + '" alt="' + esc(block.alt || '') + '" loading="lazy">'
+        + caption + '</figure>';
+    }
+    if (block.kind === 'table') {
+      return tableHtml(block);
+    }
+    if (block.kind === 'li') {
+      var level = Math.min(4, Math.floor((block.indent || 0) / 2));
+      var marker = block.ordered ? esc(block.marker || '1.') : '·';
+      return '<div class="doc-li" data-block-id="' + esc(block.id) + '" data-kind="li"'
+        + ' data-indent-level="' + level + '" data-marker="' + marker + '">'
+        + runsHtml(block.runs) + '</div>';
+    }
+    var tag = /^h[1-6]$/.test(block.kind) ? block.kind : block.kind === 'quote' ? 'blockquote' : 'p';
+    return '<' + tag + ' data-block-id="' + esc(block.id) + '" data-kind="' + esc(block.kind) + '">'
+      + runsHtml(block.runs) + '</' + tag + '>';
   }
 
   function renderHead() {
     var article = DATA.article;
     $('docTitle').textContent = article.title;
-    document.title = '校对工作台 · ' + article.title;
-    $('docChip').textContent = '《' + article.title + '》';
-    $('docChip').title = article.source || '';
-    var filename = String(article.source || '').split('/').pop();
-    $('docMeta').textContent = '原文 ' + article.chars.toLocaleString('zh-CN') + ' 字 · '
-      + ORDER.length + ' 处 AI 改动 · 来源 ' + filename;
+    document.title = '校对 · ' + article.title;
   }
 
   function renderDoc() {
     docNode().innerHTML = BLOCKS.map(blockHtml).join('');
+  }
+
+  /* ------------------------------------------------------------- 理由浮卡（纯文字无按钮） */
+
+  function showPopover(target) {
+    var pop = $('reasonPopover');
+    if (!pop || !target) return;
+    var id = target.getAttribute('data-ai-id');
+    var item = itemOf(id);
+    if (!item) return;
+    activePopoverTarget = target;
+
+    var layerTitle = LAYER_NAME[item.layer] || '';
+    var head = '<div class="rp-head"><i class="rp-dot ' + esc(item.layer) + '"></i><span>'
+      + esc(layerTitle + (item.tag ? ' · ' + item.tag : '')) + '</span></div>';
+    var body = '';
+    var dir = '';
+    if (item.layer === 'l3') {
+      body = '<div class="rp-body">' + esc(item.reason || '') + '</div>';
+      if (item.direction) dir = '<div class="rp-dir">核查方向：' + esc(item.direction) + '</div>';
+    } else {
+      var fallback = target.classList.contains('ai-ins') ? '点击绿色采纳修改' : '点击红色保留原文';
+      body = '<div class="rp-body">' + esc(item.note || fallback) + '</div>';
+    }
+    pop.innerHTML = head + body + dir;
+    pop.hidden = false;
+
+    var rect = target.getBoundingClientRect();
+    var popRect = pop.getBoundingClientRect();
+    var top = rect.top - popRect.height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    var left = rect.left + (rect.width - popRect.width) / 2;
+    left = Math.max(12, Math.min(left, window.innerWidth - popRect.width - 12));
+    pop.style.top = Math.round(top) + 'px';
+    pop.style.left = Math.round(left) + 'px';
+  }
+
+  function hidePopover() {
+    var pop = $('reasonPopover');
+    if (pop) pop.hidden = true;
+    activePopoverTarget = null;
   }
 
   /* ------------------------------------------------------------- 状态 */
@@ -112,35 +180,37 @@
     if (!item) return 'pending';
     var spans = liveSpans(id);
     if (item.layer === 'l3') {
-      if (!spans.length) return 'applied';
+      if (!spans.length) return 'manual';
       return spans.some(function (span) { return span.getAttribute('data-checked') === '1'; }) ? 'check' : 'pending';
     }
     if (!spans.length) {
-      return state.resolutions[id] === 'reject' ? 'rejected' : 'accepted';
+      if (state.resolutions[id] === 'accept') return 'accepted';
+      if (state.resolutions[id] === 'reject') return 'rejected';
+      return 'manual';
     }
-    var block = blockOfSpan(spans[0]);
-    if (block && state.manualBlocks.has(block.dataset.blockId)) return 'manual';
     return 'pending';
   }
   function stateLabel(id) {
     var item = itemOf(id);
     var value = itemState(id);
-    if (value === 'accepted') return '已接受';
-    if (value === 'rejected') return '保留原文';
-    if (value === 'manual') return '人工';
+    if (value === 'accepted') return '已改';
+    if (value === 'rejected') return '保留';
+    if (value === 'manual') return '手改';
     if (value === 'check') return '要查证';
-    return item && item.layer === 'l3' ? '待标' : '默认接受';
+    return item && item.layer === 'l3' ? '待查' : '未选';
   }
-  function appliedIds() {
-    return ORDER.filter(function (id) {
-      var item = itemOf(id);
-      return item && item.layer !== 'l3' && itemState(id) === 'applied';
-    });
+  function revisionIds() {
+    return ORDER.filter(function (id) { return itemOf(id) && itemOf(id).layer !== 'l3'; });
   }
-  function pendingIds() {
-    return ORDER.filter(function (id) {
-      var item = itemOf(id);
-      return item && item.layer !== 'l3' && itemState(id) !== 'applied';
+  function acceptedIds() {
+    return revisionIds().filter(function (id) { return itemState(id) === 'accepted'; });
+  }
+  function rejectedIds() {
+    return revisionIds().filter(function (id) { return itemState(id) === 'rejected'; });
+  }
+  function untouchedIds() {
+    return revisionIds().filter(function (id) {
+      return itemState(id) === 'pending';
     });
   }
   function checkedL3() {
@@ -148,20 +218,6 @@
       var item = itemOf(id);
       return item && item.layer === 'l3' && itemState(id) === 'check';
     });
-  }
-  function rejectedIds() {
-    return ORDER.filter(function (id) {
-      return itemOf(id) && itemOf(id).layer !== 'l3' && itemState(id) === 'rejected';
-    });
-  }
-  function acceptedOrDefault() {
-    var rejected = rejectedIds();
-    return ORDER.filter(function (id) {
-      return itemOf(id).layer !== 'l3' && rejected.indexOf(id) < 0;
-    });
-  }
-  function processedCount() {
-    return acceptedOrDefault().length + checkedL3().length;
   }
 
   /* ------------------------------------------------------------- 清单 / 底栏 */
@@ -179,10 +235,10 @@
       if (!ids.length) return;
       var groupCount = layer === 'l3'
         ? ids.filter(function (id) { return itemState(id) === 'check'; }).length
-        : ids.filter(function (id) { return itemState(id) !== 'rejected'; }).length;
+        : ids.filter(function (id) { return itemState(id) === 'accepted'; }).length;
       html += '<div class="rail-group">';
       html += '<div class="rail-group-head"><i class="rail-dot ' + layer + '"></i>'
-        + LAYER_NAME[layer] + '<span class="n">' + (layer === 'l3' ? '查证 ' : '接受 ') + groupCount + '/' + ids.length + '</span></div>';
+        + LAYER_NAME[layer] + '<span class="n">' + groupCount + '/' + ids.length + '</span></div>';
       ids.forEach(function (id) {
         var item = itemOf(id);
         var value = itemState(id);
@@ -192,30 +248,28 @@
           + (state.activeItem === id ? ' active' : '');
         html += '<button class="' + classes + '" data-rail-id="' + esc(id) + '">'
           + '<i class="rail-dot ' + layer + '"></i>'
-          + '<span class="rail-main"><span class="rail-tag">' + esc(item.tag) + '</span>'
-          + '<span class="rail-snippet">' + esc(truncate(snippet, 34)) + '</span></span>'
-          + '<span class="rail-status ' + (value === 'rejected' ? 'rejected' : value === 'accepted' ? 'accepted' : value === 'check' ? 'check' : (layer === 'l3' ? 'pending' : 'default')) + '">'
+          + '<span class="rail-main"><span class="rail-tag">' + esc(item.tag || LAYER_NAME[layer]) + '</span>'
+          + '<span class="rail-snippet">' + esc(truncate(snippet, 30)) + '</span></span>'
+          + '<span class="rail-status ' + (value === 'rejected' ? 'rejected' : value === 'accepted' ? 'accepted' : value === 'check' ? 'check' : 'pending') + '">'
           + esc(stateLabel(id)) + '</span></button>';
       });
       html += '</div>';
     });
-    if (!html) html = '<p class="rail-empty">这一层没有改动。</p>';
+    if (!html) html = '<p class="rail-empty">这一类没有条目。</p>';
     $('railList').innerHTML = html;
-    $('railCount').textContent = '接受 ' + acceptedOrDefault().length + '/' + ORDER.filter(function (id) { return itemOf(id).layer !== 'l3'; }).length;
+    $('railCount').textContent = acceptedIds().length + '/' + revisionIds().length;
     rail.scrollTop = scroll;
   }
 
   function renderFooter() {
-    var allChanges = ORDER.filter(function (id) { return itemOf(id).layer !== 'l3'; });
-    var accepted = acceptedOrDefault().length;
-    var rejected = rejectedIds().length;
+    var totalRevs = revisionIds().length;
+    var accepted = acceptedIds().length;
     var l3Total = ORDER.filter(function (id) { return itemOf(id).layer === 'l3'; }).length;
     var checked = checkedL3().length;
     var manual = state.manualBlocks.size;
-    var html = '接受 <b>' + accepted + '/' + allChanges.length + '</b>'
-      + '<span class="rejected">保留原文 <b>' + rejected + '</b></span>'
-      + '<span class="check">要查证 <b>' + checked + '/' + l3Total + '</b></span>';
-    if (manual) html += '<span class="optional">人工 <b>' + manual + '</b> 段</span>';
+    var html = '已采纳 <b>' + accepted + '/' + totalRevs + '</b>'
+      + '<span class="check">事实核查 <b>' + checked + '/' + l3Total + '</b></span>';
+    if (manual) html += '<span class="optional">手改 <b>' + manual + '</b> 处</span>';
     $('footStats').innerHTML = html;
   }
 
@@ -230,15 +284,15 @@
 
   /* ------------------------------------------------------------- 编辑 / 应用 */
 
-  function pushUndo() {
-    state.undoStack.push({ html: docNode().innerHTML, manual: Array.from(state.manualBlocks), resolutions: Object.assign({}, state.resolutions) });
+  function pushUndo(entry) {
+    state.undoStack.push(entry);
     if (state.undoStack.length > 20) state.undoStack.shift();
     updateUndoButton();
   }
   function updateUndoButton() {
     var button = $('undoBtn');
     button.disabled = state.undoStack.length === 0;
-    button.title = state.undoStack.length ? '撤销上一步修订（⌘Z）' : '没有可撤销的修订操作';
+    button.setAttribute('aria-label', state.undoStack.length ? '撤销上一步点选' : '没有可撤销的点选');
   }
   function unwrap(node) {
     var parent = node.parentNode;
@@ -258,9 +312,24 @@
     if (item.layer === 'l3') { toggleCheck(id); return; }
     var spans = liveSpans(id);
     if (!spans.length) return;
+    hidePopover();
     var dels = spans.filter(function (span) { return span.classList.contains('ai-del'); });
     var inss = spans.filter(function (span) { return span.classList.contains('ai-ins'); });
-    pushUndo();
+
+    var beforeBlocks = {};
+    var blockIds = [];
+    spans.forEach(function (span) {
+      var blk = blockOfSpan(span);
+      if (blk && blk.dataset.blockId && !beforeBlocks[blk.dataset.blockId]) {
+        blockIds.push(blk.dataset.blockId);
+        beforeBlocks[blk.dataset.blockId] = blk.innerHTML;
+      }
+    });
+    var delHtml = dels.map(function (n) { return n.outerHTML; }).join('');
+    var insHtml = inss.map(function (n) { return n.outerHTML; }).join('');
+    var chosenText = (mode === 'reject' ? dels : inss).map(function (n) { return n.textContent || ''; }).join('');
+    var prevResolution = state.resolutions[id];
+
     var caretTarget = mode === 'reject'
       ? (dels.length ? dels[dels.length - 1] : inss[inss.length - 1])
       : (inss.length ? inss[inss.length - 1] : dels[dels.length - 1]);
@@ -289,17 +358,34 @@
       docNode().focus();
       marker.parentNode.removeChild(marker);
     }
+
+    var afterBlocks = {};
+    blockIds.forEach(function (bId) {
+      var blk = docNode().querySelector('[data-block-id="' + cssEscape(bId) + '"]');
+      if (blk) afterBlocks[bId] = blk.innerHTML;
+    });
+    pushUndo({
+      kind: 'revision',
+      id: id,
+      prevResolution: prevResolution,
+      beforeBlocks: beforeBlocks,
+      afterBlocks: afterBlocks,
+      chosenText: chosenText,
+      pairHtml: delHtml + insHtml,
+    });
+
     state.activeItem = id;
     markDirty();
     updateStatusNow();
-    toast(mode === 'reject' ? '已改为保留原文，可以直接改' : '已同意这条修改，可以直接改');
+    toast(mode === 'reject' ? '已保留原文' : '已采纳修改');
   }
 
   function toggleCheck(id) {
     var spans = liveSpans(id);
     if (!spans.length) return;
-    pushUndo();
+    hidePopover();
     var checked = spans.some(function (span) { return span.getAttribute('data-checked') === '1'; });
+    pushUndo({ kind: 'check', id: id, prevChecked: checked });
     spans.forEach(function (span) {
       if (checked) span.removeAttribute('data-checked');
       else span.setAttribute('data-checked', '1');
@@ -307,19 +393,64 @@
     state.activeItem = id;
     markDirty();
     updateStatusNow();
-    toast(checked ? '已取消查证标记' : '已标记：提交时查证');
+    toast(checked ? '已取消查证' : '已标记为要查证');
+  }
+
+  function restorePairInEditedBlock(block, chosenText, pairHtml) {
+    if (!chosenText) return false;
+    var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement && node.parentElement.closest('[data-ai-id]')) continue;
+      var idx = node.nodeValue.indexOf(chosenText);
+      if (idx >= 0) {
+        var before = document.createTextNode(node.nodeValue.slice(0, idx));
+        var after = document.createTextNode(node.nodeValue.slice(idx + chosenText.length));
+        var temp = document.createElement('span');
+        temp.innerHTML = pairHtml;
+        var parent = node.parentNode;
+        parent.insertBefore(before, node);
+        while (temp.firstChild) parent.insertBefore(temp.firstChild, node);
+        parent.insertBefore(after, node);
+        parent.removeChild(node);
+        return true;
+      }
+    }
+    return false;
   }
 
   function undo() {
     var snapshot = state.undoStack.pop();
     if (!snapshot) return;
-    docNode().innerHTML = snapshot.html;
-    state.manualBlocks = new Set(snapshot.manual);
-    state.resolutions = Object.assign({}, snapshot.resolutions || {});
+    hidePopover();
+    if (snapshot.kind === 'check') {
+      liveSpans(snapshot.id).forEach(function (span) {
+        if (snapshot.prevChecked) span.setAttribute('data-checked', '1');
+        else span.removeAttribute('data-checked');
+      });
+    } else if (snapshot.kind === 'revision') {
+      var restoredAny = true;
+      Object.keys(snapshot.beforeBlocks).forEach(function (bId) {
+        var blk = docNode().querySelector('[data-block-id="' + cssEscape(bId) + '"]');
+        if (!blk) return;
+        if (blk.innerHTML === snapshot.afterBlocks[bId]) {
+          blk.innerHTML = snapshot.beforeBlocks[bId];
+        } else {
+          if (!restorePairInEditedBlock(blk, snapshot.chosenText, snapshot.pairHtml)) restoredAny = false;
+        }
+      });
+      if (!restoredAny) {
+        updateUndoButton();
+        toast('该处已被手改，未覆盖手改内容');
+        return;
+      }
+      if (snapshot.prevResolution === undefined) delete state.resolutions[snapshot.id];
+      else state.resolutions[snapshot.id] = snapshot.prevResolution;
+    }
     updateUndoButton();
     markDirty();
     updateStatusNow();
-    toast('已撤销上一步修订');
+    toast('已撤销上一步点选');
   }
 
   function currentBlockId() {
@@ -379,27 +510,32 @@
     node.textContent = text;
     node.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { node.classList.remove('show'); }, 2600);
+    toastTimer = setTimeout(function () { node.classList.remove('show'); }, 2200);
   }
   function setNotice(text) {
     var node = $('notice');
+    if (!node) return;
     if (!text) { node.hidden = true; node.textContent = ''; return; }
     node.textContent = text;
     node.hidden = false;
+  }
+  function showCopyFallback(visible) {
+    var btn = $('copyBtn');
+    if (btn) btn.hidden = !visible;
   }
   function updateSaveState(kind) {
     var dot = $('saveDot');
     var label = $('saveState');
     dot.className = 'save-dot';
-    if (kind === 'offline') label.textContent = '未连接宿主 · 决定可复制';
-    else if (kind === 'connecting') { dot.classList.add('dirty'); label.textContent = '正在连接宿主…'; }
-    else if (kind === 'connected') label.textContent = '已连接宿主 · 草稿自动保存';
-    else if (kind === 'saving') { dot.classList.add('dirty'); label.textContent = '正在保存草稿…'; }
-    else if (kind === 'saved') { dot.classList.add('saved'); label.textContent = '草稿已自动保存'; }
-    else if (kind === 'local') { dot.classList.add('saved'); label.textContent = '草稿已保存在本窗口'; }
-    else if (kind === 'restored') { dot.classList.add('saved'); label.textContent = '已恢复上次草稿'; }
-    else if (kind === 'error') { dot.classList.add('error'); label.textContent = '草稿保存失败，编辑仍在本页'; }
-    else if (kind === 'submitted') { dot.classList.add('saved'); label.textContent = '已提交给模型'; }
+    if (kind === 'offline') { label.textContent = '离线草稿'; showCopyFallback(true); }
+    else if (kind === 'connecting') { dot.classList.add('dirty'); label.textContent = '连接中…'; }
+    else if (kind === 'connected') { label.textContent = '已自动保存'; showCopyFallback(false); }
+    else if (kind === 'saving') { dot.classList.add('dirty'); label.textContent = '保存中…'; }
+    else if (kind === 'saved') { dot.classList.add('saved'); label.textContent = '已自动保存'; }
+    else if (kind === 'local') { dot.classList.add('saved'); label.textContent = '已自动保存'; }
+    else if (kind === 'restored') { dot.classList.add('saved'); label.textContent = '已恢复草稿'; }
+    else if (kind === 'error') { dot.classList.add('error'); label.textContent = '保存失败'; showCopyFallback(true); }
+    else if (kind === 'submitted') { dot.classList.add('saved'); label.textContent = '已提交'; }
   }
 
   function snapshot() {
@@ -475,7 +611,7 @@
     try {
       var saved = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
       if (applyDraft(saved)) return true;
-    } catch (error) { /* 忽略坏草稿 */ }
+    } catch (error) { /* ignore */ }
     return false;
   }
   function restoreHostDraft() {
@@ -485,11 +621,11 @@
       var saved = JSON.parse(text);
       if (!state.draftSavedAt || (saved.saved_at && saved.saved_at > state.draftSavedAt)) {
         if (applyDraft(saved)) {
-          setNotice('已从宿主草稿恢复上次未提交的内容。');
+          setNotice('已恢复上次未提交的草稿。');
           updateSaveState('restored');
         }
       }
-    }, function () { /* 没有草稿就算了 */ });
+    }, function () { /* no draft */ });
   }
 
   /* ------------------------------------------------------------- 序列化 / 提交 */
@@ -505,6 +641,7 @@
     });
     return out;
   }
+
   function resolveClone(clone) {
     ORDER.forEach(function (id) {
       var item = itemOf(id);
@@ -515,73 +652,137 @@
         unwrapNodes(checks);
         return;
       }
-      if (!reds.length && !greens.length) return;
-      if (reds.length && greens.length) {
-        removeNodes(reds);
-        unwrapNodes(greens);
-        return;
-      }
-      if (reds.length) {
-        // 原本有绿色建议、现在只剩红色：用户手动删掉了建议 → 视为保留原文
-        if (item.hadGreen) unwrapNodes(reds);
-        else removeNodes(reds);
-        return;
-      }
-      unwrapNodes(greens);
+      if (reds.length) unwrapNodes(reds);
+      if (greens.length) removeNodes(greens);
     });
-    // 兜底：清掉任何没被认领的标记
-    clone.querySelectorAll('.ai-del').forEach(function (node) { node.remove(); });
-    clone.querySelectorAll('.ai-ins,.ai-check').forEach(function (node) { unwrap(node); });
+    clone.querySelectorAll('.ai-del,.ai-check').forEach(function (node) { unwrap(node); });
+    clone.querySelectorAll('.ai-ins').forEach(function (node) { node.remove(); });
   }
+
+  function serializeTable(node, origBlock) {
+    var trs = Array.prototype.slice.call(node.querySelectorAll('tr'));
+    if (!trs.length) return origBlock ? (origBlock.rows || []).map(function (r) { return r.raw; }).join('\n') : '';
+    var origRows = origBlock && origBlock.rows ? origBlock.rows : [];
+    var sepRow = origRows.filter(function (r) { return r.isSep; })[0];
+    var outLines = [];
+    trs.forEach(function (tr, domIdx) {
+      var cells = Array.prototype.slice.call(tr.querySelectorAll('th,td'));
+      var cellTexts = cells.map(function (c) { return textOf(c).replace(/\u00a0/g, ' ').trim(); });
+      var rowIdxAttr = tr.querySelector('[data-row-index]') ? Number(tr.querySelector('[data-row-index]').getAttribute('data-row-index')) : (domIdx === 0 ? 0 : domIdx + 1);
+      var origRow = origRows[rowIdxAttr];
+      if (origRow && !origRow.isSep && origRow.cells && origRow.cells.length === cellTexts.length
+        && origRow.cells.every(function (c, i) { return c.origText === cellTexts[i]; })) {
+        outLines.push(origRow.raw);
+      } else {
+        outLines.push('| ' + cellTexts.join(' | ') + ' |');
+      }
+      if (domIdx === 0) {
+        if (sepRow) outLines.push(sepRow.raw);
+        else outLines.push('| ' + cellTexts.map(function () { return '---'; }).join(' | ') + ' |');
+      }
+    });
+    return outLines.join('\n');
+  }
+
   function serializeDoc(clone) {
-    var parts = [];
+    var entries = [];
+    var seenIds = {};
     Array.prototype.forEach.call(clone.childNodes, function (node) {
       if (node.nodeType === 3) {
-        var raw = node.nodeValue.replace(/\u00a0/g, ' ').trim();
-        if (raw) parts.push(raw);
+        var rawText = node.nodeValue.replace(/\u00a0/g, ' ').trim();
+        if (rawText) entries.push({ kind: 'p', md: rawText, sep: '\n\n' });
         return;
       }
       if (node.nodeType !== 1) return;
-      if (node.classList && node.classList.contains('doc-divider')) { parts.push('---'); return; }
-      var text = textOf(node).replace(/\u00a0/g, ' ').trim();
-      if (!text) return;
+      var blockId = node.dataset && node.dataset.blockId;
+      var origBlock = blockId ? blockOf(blockId) : null;
+      var isFirstVisit = Boolean(blockId && !seenIds[blockId]);
+      if (blockId) seenIds[blockId] = true;
+
+      var sep = isFirstVisit && origBlock && origBlock.sepBefore !== undefined ? origBlock.sepBefore : null;
+      var kind = (node.dataset && node.dataset.kind) || (origBlock && origBlock.kind) || 'p';
+
+      if (kind === 'code' || node.classList.contains('doc-code')) {
+        var codeMd = origBlock ? origBlock.raw : ('```\n' + textOf(node) + '\n```');
+        entries.push({ kind: 'code', md: codeMd, sep: sep });
+        return;
+      }
+      if (kind === 'image' || node.classList.contains('doc-img')) {
+        if (origBlock) entries.push({ kind: 'image', md: origBlock.raw, sep: sep });
+        return;
+      }
+      if (kind === 'hr' || node.classList.contains('doc-divider')) {
+        entries.push({ kind: 'hr', md: origBlock ? origBlock.raw : '---', sep: sep });
+        return;
+      }
+      if (kind === 'table' || node.tagName === 'TABLE') {
+        var tblMd = serializeTable(node, origBlock);
+        if (tblMd) entries.push({ kind: 'table', md: tblMd, sep: sep });
+        return;
+      }
+
+      var text = textOf(node).replace(/\u00a0/g, ' ').trimEnd();
+      if (!text.trim()) return;
+
       if (/^H[1-6]$/.test(node.tagName)) {
-        parts.push('#'.repeat(Number(node.tagName.slice(1))) + ' ' + text);
+        var hPrefix = origBlock && origBlock.prefix && isFirstVisit ? origBlock.prefix : '#'.repeat(Number(node.tagName.slice(1))) + ' ';
+        entries.push({ kind: node.tagName.toLowerCase(), md: hPrefix + text.trim(), sep: sep });
       } else if (node.tagName === 'BLOCKQUOTE') {
-        parts.push(text.split('\n').map(function (line) { return '> ' + line; }).join('\n'));
+        var qPrefix = origBlock && origBlock.prefix ? origBlock.prefix : '> ';
+        entries.push({ kind: 'quote', md: text.split('\n').map(function (line) { return qPrefix + line; }).join('\n'), sep: sep });
       } else if (node.classList && node.classList.contains('doc-li')) {
-        parts.push('- ' + text);
+        var lPrefix = origBlock && origBlock.prefix ? origBlock.prefix : '- ';
+        entries.push({ kind: 'li', md: lPrefix + text.trim(), sep: sep });
       } else {
-        parts.push(text);
+        entries.push({ kind: 'p', md: text.trim(), sep: sep });
       }
     });
-    return parts.join('\n\n');
+
+    if (!entries.length) return '';
+    var out = entries[0].md;
+    for (var i = 1; i < entries.length; i += 1) {
+      var prev = entries[i - 1];
+      var cur = entries[i];
+      var joiner = cur.sep !== null && cur.sep !== undefined
+        ? cur.sep
+        : (prev.kind === 'li' && cur.kind === 'li' ? '\n' : '\n\n');
+      out += joiner + cur.md;
+    }
+    return out + (DATA.article.trailingNewline || '');
   }
+
   function buildPayload() {
     var clone = docNode().cloneNode(true);
     resolveClone(clone);
     var finalText = serializeDoc(clone);
+    var revs = revisionIds();
+    var accepted = acceptedIds();
     var rejected = rejectedIds();
-    var accepted = acceptedOrDefault();
+    var untouched = untouchedIds();
+    var l3Ids = ORDER.filter(function (id) { return itemOf(id).layer === 'l3'; });
     var checked = checkedL3();
     var manualBlocks = Array.from(state.manualBlocks).filter(function (id) {
       return docNode().querySelector('[data-block-id="' + cssEscape(id) + '"]');
     });
+    var hostKind = !review ? 'none' : (review.transport === 'postMessage' ? 'dsh' : 'local');
     return {
-      contract: 'editor-decisions/2',
+      contract: 'editor-decisions/3',
       article: DATA.article,
       submitted_at: new Date().toISOString(),
-      page: { host: review ? 'dsh' : 'none', pre_check: false },
+      page: { host: hostKind, pre_check: false },
       final_text: finalText,
       l3_find: checked,
-      default_accepted: true,
+      default_accepted: false,
       accepted_changes: accepted,
       rejected_changes: rejected,
+      untouched_changes: untouched,
       manual_blocks: manualBlocks,
       stats: {
-        total_changes: ORDER.length,
+        total_revisions: revs.length,
         accepted: accepted.length,
         rejected: rejected.length,
+        untouched: untouched.length,
+        l3_total: l3Ids.length,
         l3_checked: checked.length,
         manual_blocks: manualBlocks.length,
       },
@@ -602,16 +803,16 @@
   }
   function copyDecisions() {
     copyText(JSON.stringify(buildPayload(), null, 2)).then(function () {
-      toast('已复制当前正文与校对结果 JSON。');
-    }, function () { toast('复制失败：请把最终正文或决定直接说回对话。'); });
+      toast('已复制校对结果。');
+    }, function () { toast('复制失败，请直接把决定发回对话。'); });
   }
   function submit() {
     var payload = buildPayload();
     if (!review) {
       copyText(JSON.stringify(payload, null, 2)).then(function () {
-        setNotice('没有审阅宿主：最终正文与决定 JSON 已复制到剪贴板，粘回对话即可。');
-        toast('已复制最终正文与校对结果 JSON。');
-      }, function () { toast('复制失败：请把页面上的决定直接说回对话。'); });
+        setNotice('当前处于离线模式，已复制校对结果，请粘回对话。');
+        toast('已复制校对结果。');
+      }, function () { toast('复制失败，请直接把决定发回对话。'); });
       return;
     }
     var button = $('submitBtn');
@@ -627,20 +828,19 @@
       button.textContent = '再次提交';
       updateSaveState('submitted');
       if (wake && wake.ok === false) {
-        toast('已写入反馈，但唤醒未被接受；回对话说一声「校对决定已提交」。');
+        toast('已保存校对结果，请回到对话说一声「已完成」。');
       } else {
-        setNotice('已写入 review-feedback.json，并请求唤醒模型。');
-        toast('已提交给模型。');
+        toast('已提交校对结果。');
       }
     }).catch(function (error) {
       button.disabled = false;
-      button.textContent = '提交给模型';
+      button.textContent = '完成校对';
       updateSaveState('error');
-      toast('提交失败：' + (error && error.message ? error.message : error) + '。可先用「复制结果」兜底。');
+      toast('提交失败：' + (error && error.message ? error.message : error));
     });
   }
 
-  /* ------------------------------------------------------------- 抽屉 / 宿主 */
+  /* ------------------------------------------------------------- 抽屉 / 桥梁 */
 
   function openRail() {
     document.body.classList.add('rail-open');
@@ -653,6 +853,7 @@
   function bootBridge() {
     if (!window.ReviewBridge) {
       if (!state.restored) updateSaveState('offline');
+      showCopyFallback(true);
       return;
     }
     updateSaveState('connecting');
@@ -661,7 +862,6 @@
       clearTimeout(timer);
       review = handle;
       updateSaveState('connected');
-      setNotice('已连接审阅宿主：编辑会存成草稿，提交后模型收到 final_text。');
       restoreHostDraft();
     }, function () {
       clearTimeout(timer);
@@ -681,7 +881,7 @@
       if (state.dirty) persistDraft();
       location.reload();
     });
-    $('copyBtn').addEventListener('click', copyDecisions);
+    if ($('copyBtn')) $('copyBtn').addEventListener('click', copyDecisions);
     $('submitBtn').addEventListener('click', submit);
 
     $('railFilters').addEventListener('click', function (event) {
@@ -697,6 +897,35 @@
       if (row) focusItem(row.dataset.railId);
     });
 
+    docNode().addEventListener('mouseover', function (event) {
+      var token = event.target.closest('.ai-del,.ai-ins,.ai-check');
+      if (token && token !== activePopoverTarget) showPopover(token);
+    });
+    docNode().addEventListener('mouseout', function (event) {
+      var token = event.target.closest('.ai-del,.ai-ins,.ai-check');
+      if (!token) return;
+      var to = event.relatedTarget && event.relatedTarget.closest ? event.relatedTarget.closest('.ai-del,.ai-ins,.ai-check') : null;
+      if (to !== token) hidePopover();
+    });
+    docNode().addEventListener('focusin', function (event) {
+      var token = event.target.closest('.ai-del,.ai-ins,.ai-check');
+      if (token) showPopover(token);
+    });
+    docNode().addEventListener('focusout', function (event) {
+      var token = event.target.closest('.ai-del,.ai-ins,.ai-check');
+      if (token) hidePopover();
+    });
+    $('workspace').addEventListener('scroll', function () {
+      if (activePopoverTarget && activePopoverTarget.matches && activePopoverTarget.matches(':hover')) {
+        showPopover(activePopoverTarget);
+      } else {
+        hidePopover();
+      }
+    });
+    docNode().addEventListener('error', function (event) {
+      if (event.target && event.target.tagName === 'IMG') event.target.classList.add('broken');
+    }, true);
+
     docNode().addEventListener('click', function (event) {
       var check = event.target.closest('.ai-check');
       if (check) {
@@ -707,8 +936,7 @@
       var token = event.target.closest('.ai-del,.ai-ins');
       if (token) {
         event.preventDefault();
-        var isDel = token.classList.contains('ai-del');
-        var mode = isDel === Boolean(event.altKey) ? 'apply' : 'reject';
+        var mode = token.classList.contains('ai-ins') ? 'apply' : 'reject';
         applyItem(token.dataset.aiId, mode);
       }
     });
@@ -719,19 +947,17 @@
       event.preventDefault();
       if (active.classList.contains('ai-check')) toggleCheck(active.dataset.aiId);
       else {
-        var isDelKey = active.classList.contains('ai-del');
-        applyItem(active.dataset.aiId, isDelKey === Boolean(event.altKey) ? 'apply' : 'reject');
+        var mode = active.classList.contains('ai-ins') ? 'apply' : 'reject';
+        applyItem(active.dataset.aiId, mode);
       }
     });
     docNode().addEventListener('input', function () {
-      state.undoStack = [];
-      updateUndoButton();
       markManualBlock();
       markDirty();
       scheduleStatus();
     });
     docNode().addEventListener('focus', function () {
-      try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (error) { /* 老浏览器就算了 */ }
+      try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (error) { /* ignore */ }
     });
     docNode().addEventListener('paste', function (event) {
       if (!event.clipboardData) return;
@@ -751,7 +977,6 @@
       }
     });
     docNode().addEventListener('mousedown', function () {
-      // 点正文空白处取消清单里的当前行（不重绘正文）
       if (state.activeItem) {
         setTimeout(function () {
           if (!window.getSelection().toString()) {
@@ -770,6 +995,7 @@
         return;
       }
       if (event.key === 'Escape') {
+        hidePopover();
         if (document.body.classList.contains('rail-open')) closeRail();
       }
     });
@@ -797,12 +1023,11 @@
     updateUndoButton();
     if (restored) {
       updateSaveState('restored');
-      setNotice('已恢复上次未提交的草稿。可以继续改，或直接提交。');
+      setNotice('已恢复上次未提交的草稿。');
     }
     bootBridge();
     if (!restored && !window.ReviewBridge) updateSaveState('offline');
     state.submitted = false;
-    booted = true;
   }
 
   boot();
@@ -810,6 +1035,14 @@
     state: state,
     payload: buildPayload,
     finalText: function () { return buildPayload().final_text; },
-    reset: function () { docNode().innerHTML = BLOCKS.map(blockHtml).join(''); state.manualBlocks.clear(); state.resolutions = {}; state.undoStack = []; updateUndoButton(); updateStatusNow(); },
+    reset: function () {
+      hidePopover();
+      docNode().innerHTML = BLOCKS.map(blockHtml).join('');
+      state.manualBlocks.clear();
+      state.resolutions = {};
+      state.undoStack = [];
+      updateUndoButton();
+      updateStatusNow();
+    },
   };
 }());
