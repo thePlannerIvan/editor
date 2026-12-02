@@ -1,0 +1,13 @@
+{
+  "name": "editor-skill",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Chinese proofreading methodology and bridge onto Planners-md.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node evals/run.mjs"
+  }
+}

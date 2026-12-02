@@ -1,5 +1,6 @@
 import { request } from 'node:http';
 import { execSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 export function createReporter() {
@@ -76,12 +77,13 @@ export async function waitFor(predicate, timeoutMs, label) {
 }
 
 export async function loadPlaywright() {
+  const req = createRequire(import.meta.url);
   try {
-    const mod = await import('playwright');
-    return mod.default || mod;
+    return req('playwright');
   } catch {
-    const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    const mod = await import(join(globalRoot, 'playwright', 'index.js'));
-    return mod.default || mod;
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.npm_config_prefix;
+    const globalRoot = execSync('npm root -g', { encoding: 'utf8', env: cleanEnv }).trim();
+    return req(join(globalRoot, 'playwright'));
   }
 }

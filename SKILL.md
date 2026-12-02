@@ -1,80 +1,61 @@
 ---
 name: editor
-description: 分层校对中文文章，并生成极简稿纸修订页：修订项以红（原文）/绿（修改建议）内联在正文里，点绿采纳、点红保留，未点选的建议默认保留原文；悬停显示纯文字理由浮卡，正文其余部分直接可编辑，提交后由确定性工具导出干净版。触发：/editor、检查一下这篇文章、校对一下、校稿、校对这篇文章。
+description: 对中文文章执行字词标点、表达建议与事实存疑三层校对，保留个人文风并推送内联红绿修订与存疑标记至 Planners-md 审阅。用于校对中文成稿、核查疑似事实错误或承接校稿查证回流。
 ---
-
-> 来源：阿祖不看 TVC · [demyth.info](https://demyth.info) · `Lawyif@163.com`。保留 Skill 的来源识别；最终客户交付物的署名按项目约定处理。
 
 # 文章校对
 
-分层校对中文文章：不改原意、不洗风格、不懂的事实标为存疑而非瞎改。术语与裁决见 [GLOSSARY.md](GLOSSARY.md)、[ADR-0001](docs/adr/0001-opt-in-inline-revisions.md) 与 [ADR-0002](docs/adr/0002-in-place-clean-export-and-reviews-dir.md)。
+> 来源：阿祖不看 TVC · [demyth.info](https://demyth.info) · `Lawyif@163.com`。保留 Skill 的来源识别；最终客户交付物的署名按项目约定处理。
 
-## 目标与完成判据（OKR）
+分层校对中文文章：保留作者原意与文风，机械错误直标修订、表达问题轻推建议、存疑事实只标待查。术语与裁决见 [GLOSSARY.md](GLOSSARY.md) 与 [ADR-0001](docs/adr/0001-opt-in-inline-revisions.md)。
 
-- **目标**：把三层校对建议以成对红绿修订与事实存疑的形式内联进极简可编辑稿纸页；未点选的修改一律保留原文，确认后输出结构零破坏的干净版。
-- **边界**：只做校对与事实存疑提示；不帮作者洗稿润色、不做叙事结构重构（归 `storytelling`），也不管逐页幻灯片文案（归 `planners-bypage`）。
-- **完成判据**：审阅页通过 `planners-review-core` 校验且无工程黑话；提交后按需完成勾选项查证，经导出工具校验通过并写出干净版与摘要。
+## 目标与判据（OKR）
 
-## 工具清单（Tools）
+- **目标（Objective）**：对中文成稿并行执行三层校对，将成对红绿修订与淡黄存疑标记推入 `Planners-md` 原位审阅，未点选修改一律保留原文，经作者点选与确认查证后直接在纯净 `.md` 落盘定稿。
+- **可观察判据（Key Results）**：
+  - 校对结果通过 `proofread.mjs push` 校验（锚点非代码块内唯一、不重叠、无废除字段），原稿磁盘 `.md` 保持 100% 纯净无私有注释。
+  - 审阅结束后通过 `proofread.mjs summary` 与 `verify-list` 读取采纳统计、被驳回表达与勾选存疑清单；事实修订须经用户确认后再推送建议落盘。
+  - **边界**：专注文章分层校对与事实标疑；重组叙事结构归 `storytelling`，幻灯片逐页文案归 `planners-bypage`。
 
-| 工具 | 用途与调用时机 |
-| --- | --- |
-| `scripts/build-review-page.mjs` | 根据 `review-data.json` 与原稿生成单文件审阅页与 `review-surface.json`；自动借邻字配对、清洗行号、拒收已废除字段并校验合规。参数见 `--help`。 |
-| `scripts/export-clean.mjs` | 提交后消费 `review-feedback.json`，校验无残留标记与原稿结构完整性后原子写出干净版，并在 stdout 输出摘要与富集后的待查清单。参数见 `--help`。 |
-| `planners-review-core/scripts/serve-review.mjs` | 无 DSH 插件时启动本地审阅宿主；有 DSH 时把 `surface` 路径交给 `review_open`。 |
+## 工具（Tools）
+
+`<E>` 为本 Skill 根目录，`<P>` 为 `planners-md` 根目录，具体命令行参数统一以 `--help` 为准。
+
+| 工具 | 用途与输入 | 调用时机（Seam） | 结果消费 |
+|---|---|---|---|
+| `node "<E>/scripts/proofread.mjs" push` | 校验三层校对 JSON 对原稿的锚点唯一性与非重叠，转换并推入 `Planners-md` 队列 | 完成三层检查写好校对 JSON 后 | 确认返回 `ok: true` 及推送数量，按宿主打开 `Planners-md` |
+| `planners-md`（`open` / `surface` / `wait` / `suggest`） | 在本地或 DSH 侧栏呈现行内红绿修订与淡黄存疑标记 | `push` 成功后交付作者点选审阅，或回流推送查证修订 | 等待作者在编辑器采纳或派发 `flag_verify` 任务 |
+| `node "<E>/scripts/proofread.mjs" summary` 与 `verify-list` | 直接从 `.planners-md/` 读取采纳/驳回统计与已勾选待查存疑清单 | 作者审阅完成或点击「查证选中存疑」回到对话时 | 提取 `verify_list` 联网核实，读取 `rejected_items` 判断风格记忆 |
+| [校对方法论](references/proofreading-methodology.md) 与 [风格记忆](references/memory.md) | 出版级四类雷区速查与个人文风避让偏好 | 步骤 1 校对前加载；步骤 4 仅出现重复偏好时追加 | 自动避让已知个人习惯，保持表达克制 |
 
 ## 执行路线（Playbook）
 
-```text
-读入原稿 → 三层并行检查 → 写 review-data.json → 生成并打开审阅页
-  → 用户点绿采纳 / 点红保留 / 手改正文 / 勾选存疑 → 提交
-  → 读 review-feedback.json → (有勾选项先查证并二次确认) → export-clean 写干净版 + 摘要
-```
+### 中途重入（Mid-stream resumption）
 
-### Step 0: 读入原稿
+开始前先检查目标 `.md` 同目录 `.planners-md/` 是否已有校对建议或待办任务：
+- 已有 `flag_verify` 任务或 `verify-list` 返回已勾选存疑项 → 直接从步骤 3 联网查证续接；
+- 已有审阅完成通知 → 运行 `summary` 从步骤 3 输出摘要与风格记忆判断续接；
+- 仅给出原稿或粘贴文本 → 从步骤 0 起步。
 
-- 提供文件路径：读取全文，记录源绝对路径。
-- 直接粘贴文本：先存为临时 `.md` 文件再记录该路径。
+### 主线步骤
 
-### Step 1: 三层并行检查
-
-同时对原稿执行三层检查（详细雷区见 [references/proofreading-methodology.md](references/proofreading-methodology.md)，个人避让习惯先读 [references/memory.md](references/memory.md)）：
-
-1. **字词标点（`l1`）**：错别字、同音形近字、漏字、的/地/得误用、中英文标点混用、多余空白、书名号/引号配对。只报确定机械错误，没把握不硬改。
-2. **表达建议（`l2`）**：成分残缺、搭配不当、关联词错配、语义重复、逻辑断层。`severity` 取 `high|medium|low`，附简明修改理由（`note`）；已知个人风格习惯自动跳过。
-3. **事实存疑（`l3`）**：数据、品牌名/拼写、人名头衔、时间线、书名引文、专业术语、前后矛盾与反常识表述。**只标存疑与查证方向，不自动联网瞎改**。
-
-### Step 2: 锚定数据并打开审阅页
-
-1. 在 `<原稿同目录>/_reviews/<文章名>-校对确认/review-data.json` 写入检查结果：
-   - `article`：`{ title, source }`（`clean` 可选；默认原地覆写 `source`，导出前自动把原稿备份为同审阅目录下的 `source.orig<扩展名>`）。
-   - `before` / `after`（`l1`/`l2`）与 `context`（`l3`）必须是原稿里的**字面文本**（不含块级前缀 `#`/`>`/`-`、不跨段），默认全篇唯一；重复出现用 `"all": true` 或 `"nth": 0`。
-   - **不要**写 `default` 字段（统一默认保留原文）。
-   - `l1`/`l2` 修订区间不能重叠；`l3` 之间不能重叠。生成器报锚点找不到、多义或重叠时直接修数据再重跑。
-2. 运行生成器并检查返回 `validator: "合规：0 个警告"`：
-   ```bash
-   node "<本 Skill>/scripts/build-review-page.mjs" --data "<审阅目录>/review-data.json" --review-dir "<审阅目录>" --project-root ../..
-   ```
-3. 打开审阅页：有 DSH 调 `review_open` 传入 `surface` 路径；无 DSH 用本地宿主 `serve-review.mjs` 拉起并等待用户回到对话告知「已完成」。
-
-### Step 3: 查证存疑与导出干净版
-
-用户提交后，先读取 `review-feedback.json`（`contract: "editor-decisions/3"`）：
-
-- 若 `l3_find` **为空**：直接运行导出工具生成干净版，并按工具返回的统计向用户输出摘要：
-  ```bash
-  node "<本 Skill>/scripts/export-clean.mjs" --feedback "<审阅目录>/review-feedback.json"
-  ```
-- 若 `l3_find` **非空**：先跑 `--dry-run` 拿到富集后的 `l3_items`（含上下文、存疑原因与核查方向），逐条联网搜索验证（优先一手来源），把 `{原文, 查证结论(确认有误/确认正确/无法确定), 来源链接, 建议修改}` 交回对话由用户确认后再更新并运行 `export-clean.mjs` 落盘，禁止跳过确认直接覆写用户正文。
-
-```markdown
-## 校对摘要
-- 采纳建议：X 处（已点绿）
-- 保留原文：Y 处（点红驳回 M 处，未点保留 N 处）
-- 人工手改：Z 处
-- 事实核查：W 处修改，V 处确认无误，U 处无法确定
-```
-
-### Step 4: 轻量风格记忆
-
-仅当本次出现**明确点红驳回的重复表达偏好**或**反复手改的同一替换模式**时，在摘要末尾轻问一次是否写入 [references/memory.md](references/memory.md)；无明显规律时不打扰。
+1. **Step 0：读入原稿**
+   - 传入文件路径则读取全文并记录绝对路径；直接粘贴文本则先存为工作区 `.md` 文件再记录该路径。
+   - **完成判据**：目标 `.md` 路径确定且文本完整读入。
+2. **Step 1：三层并行检查**
+   - 先读 [references/proofreading-methodology.md](references/proofreading-methodology.md) 与 [references/memory.md](references/memory.md)，同步扫描三层：
+     1. **字词标点（`l1`）**：错别字、同音形近字、漏字、的/地/得误用、中英文标点混用、多余空白、书名号/引号配对（仅报确定错误）。
+     2. **表达建议（`l2`）**：成分残缺、搭配不当、关联词错配、语义重复、逻辑断层；`severity` 取 `high|medium|low`，附纯文字理由 `note`，已知个人文风偏好自动跳过。
+     3. **事实存疑（`l3`）**：数据、品牌拼写、人名头衔、时间线、书名引文、专业术语与前后矛盾；只标存疑与核查方向 `direction`，保持原文待核实。
+   - **完成判据**：每条建议的 `before`（`l1`/`l2`）或 `context`（`l3`）均为非代码块内的字面原文、不跨段、不含行号等工程黑话与废除字段，重复出现标明 `all: true` 或 `nth`。
+3. **Step 2：校验推送并在 Planners-md 中审阅**
+   - 将 `{ article, l1, l2, l3 }` 写入临时或审阅 JSON，运行 `proofread.mjs push --data <json>`（DSH 侧栏加 `--surface` 并把返回的 `surface_path` 交给 `review_open`；本地使用 `planners-md open` + `wait`）。
+   - **完成判据**：`push` 返回 `ok: true` 且原稿 `.md` 字节零污染；作者可在编辑器逐条点绿采纳、一键全部采纳、点红保留原文、手改或勾选存疑。
+4. **Step 3：查证存疑与输出摘要**
+   - 作者完成审阅或派发 `flag_verify` 后，运行 `proofread.mjs summary <原稿.md>` 与 `verify-list <原稿.md>`：
+     - 若待查清单非空：逐条联网核查（优先一手来源），把 `{原文, 查证结论, 来源链接, 建议修改}` 交回对话，经用户明确确认后再通过 `planners-md suggest` 推入修正建议或清除标记。
+     - 输出简洁校对摘要（采纳 X 处、驳回 M 处、未点保留 N 处、存疑查证情况）；最终交付即为磁盘上已自动保存的纯净 `.md`。
+   - **完成判据**：所有勾选存疑项已核查并获确认，校对摘要完整呈现。
+5. **Step 4：轻量风格记忆**
+   - 仅当本次 `rejected_items` 中出现明确的重复表达偏好或反复手改规律时，在摘要末尾轻问一次是否写入 [references/memory.md](references/memory.md)。
+   - **完成判据**：无明显规律时不打扰；用户同意后按 `[[proofread-style-profile]]` 格式追加。

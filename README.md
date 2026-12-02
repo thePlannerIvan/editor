@@ -3,7 +3,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-2563eb)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org)
 
-**保留你的个人文风、只改你认同的地方：把校对建议以红绿对直接放进极简可编辑稿纸，点绿采纳、点红保留，未点的建议一律保留原文。**
+**保留你的个人文风、只改你认同的地方：把中文三层校对直接推送到 `Planners-md`，以成对红绿修订与淡黄存疑标记内联呈现，点绿采纳（可 `Cmd+Z` 撤销）、点红保留，未点选一律保持原文。**
 
 > 作者：阿祖不看 TVC（小红书同名）· [demyth.info](https://demyth.info) · [Lawyif@163.com](mailto:Lawyif@163.com)
 
@@ -11,26 +11,16 @@
 
 ## 一句话看懂：它帮你做什么
 
-让普通 AI 帮你校对长文时，最烦两件事：要么给一份冗长的修改清单让你对着原文逐行人肉找，要么直接「热心帮你重写一整段」，把你原来的语气、口癖和节奏全洗成公文腔。
+让普通 AI 校对长文时，最烦两件事：要么给一份冗长的清单让你对着原文人肉找位置，要么直接把你原来的语气和节奏全洗成公文腔。
 
-**Editor** 把校对拆成「分层体检 → 极简稿纸内联点选 → 按需核查存疑 → 确定性导出干净版」：
+**Editor** 专注领域校对方法论与个人风格记忆，交付界面直接融合进 [`Planners-md`](../../00-system/planners-md)：
 
 ```text
 交来文章路径或直接粘贴文本
   → 1. 三层并行检查：字词标点 · 表达建议 · 事实存疑（只标疑不瞎改）
-  → 2. 打开极简稿纸修订页：红=原文 / 绿=修改建议，悬停看理由浮卡，点哪个选哪个，没点的全保留原文
-  → 3. 提交后按你勾选的存疑点联网核查并二次确认，由导出工具校验结构完整性并写出干净版
+  → 2. 校验并推送至 Planners-md：红=原文 / 绿=修改建议（纯删除自动借邻字成对），悬停看纯文字理由，没点全保留原文
+  → 3. 勾选存疑点一键回流联网查证，确认后写入建议；磁盘 .md 始终 100% 纯净，无需单独导出
 ```
-
----
-
-## 修订页怎么用（10 秒上手）
-
-- **点绿 = 采纳修改**：红字删掉，绿字落成普通正文。
-- **点红 = 保留原文**：绿字删掉，保持你原来的写法。
-- **没点的全部保留原文**：纯增/纯删也会自动借邻字组成完整红绿对，无需记任何快捷键。
-- **悬停看纯文字理由浮卡**：鼠标移到红绿建议或黄色存疑片段上即可看到原因，点击存疑片段切换「要查证」。
-- **表格、代码块、图片、有序/缩进列表保真**：审阅页直接渲染，导出不散架；正文其余地方随时手改。
 
 ---
 
@@ -38,68 +28,48 @@
 
 | 你的情况 | 用哪个 Skill | 原因 |
 | --- | --- | --- |
-| 已有成稿（文章/长图文/公号文/定稿逐字稿），要查错别字、病句、事实硬伤，**且不想丢失原本语气** | **本 Skill (`editor`)** | 专注三层校对，严禁擅自洗稿 |
+| 已有成稿（文章/长图文/公号文/定稿逐字稿），要查错别字、病句、事实硬伤，**且不想丢失原本语气** | **本 Skill (`editor`)** | 专注三层校对与风格记忆，严禁擅自洗稿 |
 | 需要把散乱观点**重组叙事结构**、加上矛盾冲突和推进张力 | [`storytelling`](https://github.com/thePlannerIvan/storytelling) | 做叙事推力和结构重编 |
 | 要生成 PPT 逐页详稿并对照原始参考文档重算指标 | [`planners-bypage`](https://github.com/thePlannerIvan/planners-bypage) | 专为幻灯片逐页文稿与配图/核查工作流设计 |
 
 ---
 
-## 快速开始与安装
+## 快速开始与依赖
 
-### 1. DSH 用户（推荐）
-
-通过 [Planners Form](https://github.com/thePlannerIvan/planners-form) 在 DSH 设置里勾选 `editor` 一键安装（会同步装好依赖的 `planners-review-core`）。
-
-### 2. Codex / Claude Code 用户
-
-同时安装本 Skill 与审阅公共件 `planners-review-core`（平铺在同一 skills 目录下）：
-
-```bash
-npx skills add https://github.com/thePlannerIvan/editor --skill editor
-npx skills add https://github.com/thePlannerIvan/planners-review-core --skill planners-review-core
-```
-
-### 3. 直接这样开始（示例指令）
+- **本机环境**：Node.js 20+
+- **必须同级存在**：[`planners-md`](https://github.com/thePlannerIvan/planners-md)（提供纯净 Markdown 编辑前端、旁路锚定队列与本地 / DSH 双宿主运行）。缺少时 `scripts/proofread.mjs` 会明确报错提示。
 
 ```text
 /editor 帮我校对一下这篇写完的长文章（或粘贴内容）：
 重点查错别字、中英文标点和明显语病；保留我自己的口语节奏，别往正式公文方向改；疑似数据或人名帮我标出来再决定查不查。
 ```
 
-### 运行时依赖
-
-- **本机环境**：Node.js 20+ 与 Python 3（页面渲染需用公共件内联 DSH 视觉令牌）。
-- **必须同级存在**：[`planners-review-core`](https://github.com/thePlannerIvan/planners-review-core)（提供审阅页桥接、本地浏览器回退宿主与 DSH 令牌）。缺少时生成器会明确报错并列出候选搜索路径，**不会静默跳过或降解体验**。
-
 ---
 
 <details>
-<summary>开发者说明：工作流文件结构、公共件解析检查与回归测试（普通用户可忽略）</summary>
-
-### 验证工具链
+<summary>开发者说明：工作流文件结构与回归测试</summary>
 
 ```bash
-# 检查 planners-review-core 公共件解析是否命中
-node scripts/lib/review-core.mjs --check
+# 检查 planners-md 依赖解析
+node scripts/lib/planners-md.mjs --check
 
-# 完整回归网：文档卫生、生成器保真与邻字成对、Playwright 真浏览器 UI 与 export-clean 门禁
+# 查看桥接 CLI 用法
+node scripts/proofread.mjs --help
+
+# 运行完整回归网：词表卫生 + 数据闸门 + Planners-md Playwright 端到端闭环
 node evals/run.mjs
 ```
-
-### 目录结构
 
 ```text
 editor/
 ├── SKILL.md                 Skill 触发规范与校对执行路线
 ├── GLOSSARY.md              作者视角领域词表
 ├── docs/adr/                架构裁决记录
-├── assets/review-page.*     单文件极简稿纸修订页模板、DSH 令牌样式与交互逻辑
 ├── scripts/
-│   ├── build-review-page.mjs 块级保真解析、邻字成对、DSH 令牌内联与 surface 校验
-│   ├── export-clean.mjs      确定性干净版导出与结构完整性门禁
-│   └── lib/review-core.mjs   公共件 planners-review-core 查找器
+│   ├── proofread.mjs        校验 l1/l2/l3、推送至 Planners-md、读取摘要与待查清单
+│   └── lib/planners-md.mjs  planners-md 依赖解析器
 ├── references/              校对方法论雷区清单 + 个人风格记忆 memory.md
-└── evals/                   全链路回归网（含浏览器端到端与文档卫生检查）
+└── evals/                   全链路回归网（含文档卫生检查与 Playwright 端到端测试）
 ```
 
 </details>
@@ -109,10 +79,5 @@ editor/
 ## 品牌边界、开源协议与商业合作
 
 - **许可协议**：以 [AGPL-3.0-only](LICENSE) 发布，可商业使用；修改版或通过网络提供的服务须公开对应源码。
-- **署名边界**：出处与维护者保留在 [NOTICE](NOTICE) 与审阅过程界面中，不会强行写进你的文章或最终交付稿；商标与二开规则见 [TRADEMARK.md](TRADEMARK.md)。
+- **署名边界**：出处与维护者保留在 [NOTICE](NOTICE) 与工具界面中，不会强行写进你的文章或最终交付稿；商标与二开规则见 [TRADEMARK.md](TRADEMARK.md)。
 - **商业支持**：定制行业校对词库、企业内部审阅集成或闭源商业授权，请联系 `Lawyif@163.com` 或访问 [demyth.info](https://demyth.info)，详见 [COMMERCIAL.md](COMMERCIAL.md)。
-
-## 相关项目
-
-- [Planners Review Core](https://github.com/thePlannerIvan/planners-review-core) —— 审阅页桥接与无插件本地宿主
-- [Planners Form](https://github.com/thePlannerIvan/planners-form) —— 一键安装与同步管理整套工作台 Skill

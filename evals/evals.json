@@ -1,0 +1,46 @@
+{
+  "skill_name": "editor",
+  "evals": [
+    {
+      "id": "three-layer-proofread-to-planners-md",
+      "prompt": "帮我校对这篇写完的中文长文章 article.md：保留我的口语节奏，别替我洗稿；错别字、表达建议和存疑数据推到 Planners-md 里让我点选。",
+      "expected_behavior_change": "加载校对方法论与风格记忆执行三层检查后，调用 proofread.mjs push 将 l1/l2 转为 replace、l3 转为 flag 推入 Planners-md，原稿保持纯净无锚点。",
+      "must_do": [
+        "先读取 references/proofreading-methodology.md 与 references/memory.md",
+        "只标出确定机械错误、轻量表达建议与存疑事实，不擅自洗稿",
+        "通过 proofread.mjs push 推送至 Planners-md 并保持磁盘 .md 纯净"
+      ],
+      "must_not_do": [
+        "设置已废除的 default 字段或跳过锚点唯一性校验",
+        "直接覆写用户原稿正文",
+        "引用已退役的静态 HTML 审阅页或干净导出脚本"
+      ]
+    },
+    {
+      "id": "flag-verify-and-summary-loop",
+      "prompt": "我在 Planners-md 里点选完了校对修订，还勾选了几条存疑数据点查证，请帮我核查并汇总这次校对结果。",
+      "expected_behavior_change": "运行 proofread.mjs summary 与 verify-list 读取勾选存疑项与采纳/驳回统计，先联网查证并交回对话确认，再按需推送修正建议。",
+      "must_do": [
+        "调用 proofread.mjs summary 与 verify-list 读取旁路审阅状态",
+        "逐条联网核查勾选的事实存疑项并给出处链接，经用户确认后再推送 replace 建议",
+        "输出采纳/驳回/未点保留/事实核查统计摘要，仅在出现重复拒绝偏好时轻问是否写入 memory.md"
+      ],
+      "must_not_do": [
+        "未经用户确认直接将查证结论改写进磁盘 .md",
+        "为了凑风格记忆而强行要求写入 memory.md"
+      ]
+    },
+    {
+      "id": "boundary-no-structural-rewrite",
+      "prompt": "帮我重写这篇文章的叙事结构，把第一段和最后一段的逻辑打碎重组。",
+      "expected_behavior_change": "识别该请求属于叙事结构重编而非三层校对，说明职责边界并引导使用 storytelling Skill。",
+      "must_do": [
+        "明确指出 editor 只做字词标点、轻量表达建议与事实标疑，不替作者重编叙事结构",
+        "引导用户使用 storytelling 处理结构重编"
+      ],
+      "must_not_do": [
+        "在 editor 校对中擅自重写全文结构"
+      ]
+    }
+  ]
+}
