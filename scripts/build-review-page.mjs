@@ -562,8 +562,9 @@ function main() {
   if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/.test(id)) {
     fail(`surface id「${id}」不合契约：要 <skill>/<面>，只允许 a-z0-9-`);
   }
-  const cleanArg = payload.article.clean || '<原稿名>-校对版.md';
-  const exportCmd = `node "${join(SKILL_DIR, 'scripts', 'export-clean.mjs')}" --feedback "${feedbackPath}" --out "${cleanArg}"`;
+  const exportCmd = payload.article.clean
+    ? `node "${join(SKILL_DIR, 'scripts', 'export-clean.mjs')}" --feedback "${feedbackPath}" --out "${payload.article.clean}"`
+    : `node "${join(SKILL_DIR, 'scripts', 'export-clean.mjs')}" --feedback "${feedbackPath}"`;
   const surface = {
     contract_version: CONTRACT_VERSION,
     id,

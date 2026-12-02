@@ -6,7 +6,7 @@
  *   node scripts/export-clean.mjs --feedback <review-feedback.json>
  *     [--out <clean.md>] [--source <source.md>] [--data <review-data.json>] [--dry-run]
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { cleanTag, structureStats } from './lib/md-blocks.mjs';
 
@@ -47,10 +47,7 @@ function defaultCleanPath(feedback) {
     return resolve(feedback.article.clean);
   }
   if (feedback.article && typeof feedback.article.source === 'string' && feedback.article.source.trim()) {
-    const src = resolve(feedback.article.source);
-    const ext = extname(src) || '.md';
-    const stem = basename(src, ext);
-    return join(dirname(src), `${stem}-校对版${ext}`);
+    return resolve(feedback.article.source);
   }
   fail('无法确定输出路径：请传入 --out 或在反馈里提供 article.clean / article.source');
 }
@@ -125,16 +122,25 @@ function main() {
   const sourcePath = args.source
     ? resolve(args.source)
     : (feedback.article && feedback.article.source ? resolve(feedback.article.source) : null);
+  const inPlace = Boolean(sourcePath && outPath === sourcePath);
+  const backupPath = inPlace
+    ? join(dirname(feedbackPath), `source.orig${extname(sourcePath) || '.md'}`)
+    : null;
 
   const cleanStats = structureStats(feedback.final_text);
   let sourceStats = null;
   let warnings = [];
-  if (sourcePath && existsSync(sourcePath)) {
-    sourceStats = structureStats(readFileSync(sourcePath, 'utf8'));
+  const compareBase = (backupPath && existsSync(backupPath)) ? backupPath : sourcePath;
+  if (compareBase && existsSync(compareBase)) {
+    sourceStats = structureStats(readFileSync(compareBase, 'utf8'));
     warnings = compareStructure(sourceStats, cleanStats);
   }
 
   if (!args.dryRun) {
+    if (backupPath && existsSync(sourcePath) && !existsSync(backupPath)) {
+      mkdirSync(dirname(backupPath), { recursive: true });
+      copyFileSync(sourcePath, backupPath);
+    }
     mkdirSync(dirname(outPath), { recursive: true });
     const tmpPath = join(dirname(outPath), `.export-clean-${process.pid}-${Date.now()}.tmp`);
     writeFileSync(tmpPath, feedback.final_text, 'utf8');
@@ -147,6 +153,7 @@ function main() {
     contract: feedback.contract,
     clean_path: outPath,
     source_path: sourcePath,
+    backup_path: backupPath && (existsSync(backupPath) || args.dryRun) ? backupPath : null,
     stats: feedback.stats || {},
     l3_find: l3Find,
     l3_items: enrichL3(feedbackPath, args.data, l3Find),

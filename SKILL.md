@@ -7,7 +7,7 @@ description: 分层校对中文文章，并生成极简稿纸修订页：修订�
 
 # 文章校对
 
-分层校对中文文章：不改原意、不洗风格、不懂的事实标为存疑而非瞎改。术语与裁决见 [GLOSSARY.md](GLOSSARY.md) 与 [ADR-0001](docs/adr/0001-opt-in-inline-revisions.md)。
+分层校对中文文章：不改原意、不洗风格、不懂的事实标为存疑而非瞎改。术语与裁决见 [GLOSSARY.md](GLOSSARY.md)、[ADR-0001](docs/adr/0001-opt-in-inline-revisions.md) 与 [ADR-0002](docs/adr/0002-in-place-clean-export-and-reviews-dir.md)。
 
 ## 目标与完成判据（OKR）
 
@@ -46,14 +46,14 @@ description: 分层校对中文文章，并生成极简稿纸修订页：修订�
 
 ### Step 2: 锚定数据并打开审阅页
 
-1. 在 `<原稿同目录>/<文章名>-校对确认/review-data.json` 写入检查结果：
-   - `article`：`{ title, source, clean }`（`clean` 默认 `<原稿名>-校对版<扩展名>`）。
+1. 在 `<原稿同目录>/_reviews/<文章名>-校对确认/review-data.json` 写入检查结果：
+   - `article`：`{ title, source }`（`clean` 可选；默认原地覆写 `source`，导出前自动把原稿备份为同审阅目录下的 `source.orig<扩展名>`）。
    - `before` / `after`（`l1`/`l2`）与 `context`（`l3`）必须是原稿里的**字面文本**（不含块级前缀 `#`/`>`/`-`、不跨段），默认全篇唯一；重复出现用 `"all": true` 或 `"nth": 0`。
    - **不要**写 `default` 字段（统一默认保留原文）。
    - `l1`/`l2` 修订区间不能重叠；`l3` 之间不能重叠。生成器报锚点找不到、多义或重叠时直接修数据再重跑。
 2. 运行生成器并检查返回 `validator: "合规：0 个警告"`：
    ```bash
-   node "<本 Skill>/scripts/build-review-page.mjs" --data "<审阅目录>/review-data.json" --review-dir "<审阅目录>"
+   node "<本 Skill>/scripts/build-review-page.mjs" --data "<审阅目录>/review-data.json" --review-dir "<审阅目录>" --project-root ../..
    ```
 3. 打开审阅页：有 DSH 调 `review_open` 传入 `surface` 路径；无 DSH 用本地宿主 `serve-review.mjs` 拉起并等待用户回到对话告知「已完成」。
 

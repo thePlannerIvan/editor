@@ -280,6 +280,50 @@ async function main() {
   ], { encoding: 'utf8' });
   check('export-clean 空正文 → 非零退出且拒绝写盘', emptyRes.status !== 0 && !existsSync(dirtyOutPath), emptyRes.stderr);
 
+  // 正例：Option A 默认原地覆写 + 自动备份 source.orig.md（二次导出不覆盖原稿备份）
+  const inPlaceDir = join(workspace, 'inplace');
+  const inPlaceReviewDir = join(inPlaceDir, '_reviews', 'demo-校对确认');
+  const inPlaceSrc = join(inPlaceDir, 'demo.md');
+  const inPlaceFb = join(inPlaceReviewDir, 'review-feedback.json');
+  const origBackup = join(inPlaceReviewDir, 'source.orig.md');
+  spawnSync('mkdir', ['-p', inPlaceReviewDir]);
+  writeFileSync(inPlaceSrc, '# 标题\n\n最初原稿正文。\n', 'utf8');
+  writeFileSync(inPlaceFb, JSON.stringify({
+    contract: 'editor-decisions/3',
+    article: { title: 'demo', source: inPlaceSrc },
+    final_text: '# 标题\n\n第一轮校对正文。\n',
+  }), 'utf8');
+  const optARes1 = spawnSync(process.execPath, [
+    join(SKILL_DIR, 'scripts', 'export-clean.mjs'),
+    '--feedback', inPlaceFb,
+  ], { encoding: 'utf8' });
+  const optAOut1 = optARes1.status === 0 ? JSON.parse(optARes1.stdout) : null;
+  check('export-clean 默认原地覆写并自动备份 source.orig.md',
+    Boolean(
+      optAOut1
+      && optAOut1.clean_path === inPlaceSrc
+      && optAOut1.backup_path === origBackup
+      && existsSync(origBackup)
+      && readFileSync(origBackup, 'utf8') === '# 标题\n\n最初原稿正文。\n'
+      && readFileSync(inPlaceSrc, 'utf8') === '# 标题\n\n第一轮校对正文。\n'
+    ),
+    optARes1.stderr || optARes1.stdout);
+
+  writeFileSync(inPlaceFb, JSON.stringify({
+    contract: 'editor-decisions/3',
+    article: { title: 'demo', source: inPlaceSrc },
+    final_text: '# 标题\n\n第二轮核查后定稿。\n',
+  }), 'utf8');
+  const optARes2 = spawnSync(process.execPath, [
+    join(SKILL_DIR, 'scripts', 'export-clean.mjs'),
+    '--feedback', inPlaceFb,
+  ], { encoding: 'utf8' });
+  check('export-clean 二次导出更新正文且保留首次 source.orig.md 不被覆盖',
+    optARes2.status === 0
+      && readFileSync(inPlaceSrc, 'utf8') === '# 标题\n\n第二轮核查后定稿。\n'
+      && readFileSync(origBackup, 'utf8') === '# 标题\n\n最初原稿正文。\n',
+    optARes2.stderr || optARes2.stdout);
+
   rmSync(workspace, { recursive: true, force: true });
   return summary().failures;
 }
