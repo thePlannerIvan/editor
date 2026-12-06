@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Thin bridge CLI converging `editor` 3-layer proofreading onto `Planners-md`:
- *   - push / --data: validate l1/l2/l3 against pure .md, translate to replace/flag, push to Planners-md
- *   - summary / --summary: read accepted/rejected/pending counts & rejected items from .planners-md/
- *   - verify-list / --verify-list: read checked flag items & verify hints from .planners-md/
+ * Thin bridge CLI converging `editor` 3-layer proofreading onto `Planners-note`:
+ *   - push / --data: validate l1/l2/l3 against pure .md, translate to replace/flag, push to Planners-note
+ *   - summary / --summary: read accepted/rejected/pending counts & rejected items from .planners-note/
+ *   - verify-list / --verify-list: read checked flag items & verify hints from .planners-note/
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { loadPlannersMdModule, requireModule } from './lib/planners-md.mjs';
+import { loadPlannersNoteModule, requireModule } from './lib/planners-note.mjs';
 
-export const USAGE = `Editor Proofread Bridge (Planners-md)
+export const USAGE = `Editor Proofread Bridge (Planners-note)
 
 Usage:
   node scripts/proofread.mjs push --data <review-data.json> [--surface] [--open] [--session <id>] [--json]
@@ -21,8 +21,8 @@ Usage:
   node scripts/proofread.mjs --help
 
 Subcommands:
-  push         Validate l1/l2/l3 data against source .md and push replace/flag suggestions to Planners-md
-  summary      Read acceptance, rejection, pending, and flag counts directly from .planners-md/
+  push         Validate l1/l2/l3 data against source .md and push replace/flag suggestions to Planners-note
+  summary      Read acceptance, rejection, pending, and flag counts directly from .planners-note/
   verify-list  List checked flag suggestions (with reason & verifyHint) ready for web verification
 `;
 
@@ -333,11 +333,11 @@ async function cmdPush(opts) {
   const rawDoc = readFileSync(sourcePath, 'utf8');
   if (!rawDoc.trim()) fail(`article.source 是空文件：${sourcePath}`);
 
-  const { parseDocument } = await loadPlannersMdModule('scripts/lib/markdown.mjs');
-  const { pushSuggestions } = await loadPlannersMdModule('scripts/lib/review-queue.mjs');
-  const { buildSurface } = await loadPlannersMdModule('scripts/planners-md.mjs');
+  const { parseDocument } = await loadPlannersNoteModule('scripts/lib/markdown.mjs');
+  const { pushSuggestions } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
+  const { buildSurface } = await loadPlannersNoteModule('scripts/planners-note.mjs');
   const pmdRoot = requireModule();
-  const pmdCli = join(pmdRoot, 'scripts', 'planners-md.mjs');
+  const pmdCli = join(pmdRoot, 'scripts', 'planners-note.mjs');
 
   const parsedDoc = parseDocument(rawDoc);
   const suggestions = locateAndBuildSuggestions(rawDoc, parsedDoc, data);
@@ -381,7 +381,7 @@ async function readEditorState(docArg) {
   const resolved = resolve(docArg);
   if (!existsSync(resolved) || !statSync(resolved).isFile()) fail(`文件不存在：${resolved}`);
   const sourcePath = realpathSync(resolved);
-  const { listSuggestions, listTasks } = await loadPlannersMdModule('scripts/lib/review-queue.mjs');
+  const { listSuggestions, listTasks } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
   const [{ suggestions }, { tasks }] = await Promise.all([
     listSuggestions(sourcePath),
     listTasks(sourcePath),

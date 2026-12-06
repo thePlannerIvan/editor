@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Chinese proofreading methodology and bridge onto Planners-md.",
+  "description": "Chinese proofreading methodology and bridge onto Planners-note.",
   "engines": {
     "node": ">=20"
   },

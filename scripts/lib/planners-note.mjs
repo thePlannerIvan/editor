@@ -1,9 +1,9 @@
 /**
- * Sibling / monorepo resolver for `planners-md`.
+ * Sibling / monorepo resolver for `planners-note`.
  * Search order:
- *   1. $PLANNERS_MODULES_HOME/planners-md
- *   2. Ancestor <skills-root>/planners-md (published flat layout)
- *   3. Monorepo <repo>/<NN-category>/planners-md
+ *   1. $PLANNERS_MODULES_HOME/planners-note
+ *   2. Ancestor <skills-root>/planners-note (published flat layout)
+ *   3. Monorepo <repo>/<NN-category>/planners-note
  * Fails loudly with explicit install instruction if missing.
  */
 import { existsSync, readdirSync } from 'node:fs';
@@ -11,8 +11,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const MODULE_NAME = 'planners-md';
-const PROBE = join('scripts', 'planners-md.mjs');
+export const MODULE_NAME = 'planners-note';
+const PROBE = join('scripts', 'planners-note.mjs');
 
 function ancestors(start, maxDepth = 8) {
   const out = [];
@@ -59,7 +59,7 @@ export function requireModule(name = MODULE_NAME) {
   );
 }
 
-export async function loadPlannersMdModule(relPath) {
+export async function loadPlannersNoteModule(relPath) {
   const root = requireModule();
   const full = join(root, relPath);
   if (!existsSync(full)) {

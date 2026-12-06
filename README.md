@@ -3,7 +3,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-2563eb)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org)
 
-**保留你的个人文风、只改你认同的地方：把中文三层校对直接推送到 `Planners-md`，以成对红绿修订与淡黄存疑标记内联呈现，点绿采纳（可 `Cmd+Z` 撤销）、点红保留，未点选一律保持原文。**
+**保留你的个人文风、只改你认同的地方：把中文三层校对直接推送到 `Planners-note`，以成对红绿修订与淡黄存疑标记内联呈现，点绿采纳（可 `Cmd+Z` 撤销）、点红保留，未点选一律保持原文。**
 
 > 作者：阿祖不看 TVC（小红书同名）· [demyth.info](https://demyth.info) · [Lawyif@163.com](mailto:Lawyif@163.com)
 
@@ -13,12 +13,12 @@
 
 让普通 AI 校对长文时，最烦两件事：要么给一份冗长的清单让你对着原文人肉找位置，要么直接把你原来的语气和节奏全洗成公文腔。
 
-**Editor** 专注领域校对方法论与个人风格记忆，交付界面直接融合进 [`Planners-md`](../../00-system/planners-md)：
+**Editor** 专注领域校对方法论与个人风格记忆，交付界面直接融合进 [`Planners-note`](../../00-system/planners-note)：
 
 ```text
 交来文章路径或直接粘贴文本
   → 1. 三层并行检查：字词标点 · 表达建议 · 事实存疑（只标疑不瞎改）
-  → 2. 校验并推送至 Planners-md：红=原文 / 绿=修改建议（纯删除自动借邻字成对），悬停看纯文字理由，没点全保留原文
+  → 2. 校验并推送至 Planners-note：红=原文 / 绿=修改建议（纯删除自动借邻字成对），悬停看纯文字理由，没点全保留原文
   → 3. 勾选存疑点一键回流联网查证，确认后写入建议；磁盘 .md 始终 100% 纯净，无需单独导出
 ```
 
@@ -37,7 +37,7 @@
 ## 快速开始与依赖
 
 - **本机环境**：Node.js 20+
-- **必须同级存在**：[`planners-md`](https://github.com/thePlannerIvan/planners-md)（提供纯净 Markdown 编辑前端、旁路锚定队列与本地 / DSH 双宿主运行）。缺少时 `scripts/proofread.mjs` 会明确报错提示。
+- **必须同级存在**：[`planners-note`](https://github.com/thePlannerIvan/planners-note)（提供纯净 Markdown 编辑前端、旁路锚定队列与本地 / DSH 双宿主运行）。缺少时 `scripts/proofread.mjs` 会明确报错提示。
 
 ```text
 /editor 帮我校对一下这篇写完的长文章（或粘贴内容）：
@@ -50,13 +50,13 @@
 <summary>开发者说明：工作流文件结构与回归测试</summary>
 
 ```bash
-# 检查 planners-md 依赖解析
-node scripts/lib/planners-md.mjs --check
+# 检查 planners-note 依赖解析
+node scripts/lib/planners-note.mjs --check
 
 # 查看桥接 CLI 用法
 node scripts/proofread.mjs --help
 
-# 运行完整回归网：词表卫生 + 数据闸门 + Planners-md Playwright 端到端闭环
+# 运行完整回归网：词表卫生 + 数据闸门 + Planners-note Playwright 端到端闭环
 node evals/run.mjs
 ```
 
@@ -66,8 +66,8 @@ editor/
 ├── GLOSSARY.md              作者视角领域词表
 ├── docs/adr/                架构裁决记录
 ├── scripts/
-│   ├── proofread.mjs        校验 l1/l2/l3、推送至 Planners-md、读取摘要与待查清单
-│   └── lib/planners-md.mjs  planners-md 依赖解析器
+│   ├── proofread.mjs        校验 l1/l2/l3、推送至 Planners-note、读取摘要与待查清单
+│   └── lib/planners-note.mjs  planners-note 依赖解析器
 ├── references/              校对方法论雷区清单 + 个人风格记忆 memory.md
 └── evals/                   全链路回归网（含文档卫生检查与 Playwright 端到端测试）
 ```

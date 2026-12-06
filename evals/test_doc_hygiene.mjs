@@ -41,7 +41,7 @@ if (existsSync(adrPath)) {
 
 if (existsSync(adr2Path)) {
   const adr2 = readFileSync(adr2Path, 'utf8');
-  check('ADR-0002 标记已被 Planners-md 架构取代', /superseded/i.test(adr2) && adr2.includes('Planners-md'));
+  check('ADR-0002 标记已被 Planners-md/Planners-note 架构取代', /superseded/i.test(adr2) && /Planners-(?:md|note)/.test(adr2));
 }
 
 const retiredPaths = [

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * editor 融合 Planners-md 后的全链路回归网：
+ * editor 融合 Planners-note 后的全链路回归网：
  *   1. 文档与词表卫生检查 + 已退役旧生成器清理检查；
  *   2. proofread.mjs 参数解析、--help、与数据校验闸门（废除 default / 缺源 / 找不到 / 多义 / 重叠 / 代码块保护 / 清洗行号）；
- *   3. 推送 l1/l2 -> replace、l3 -> flag 到 Planners-md 旁路审阅队列（磁盘 .md 零污染）；
- *   4. 真实 Playwright Chromium 打开 Planners-md：红绿成对渲染、纯删借邻字、悬停理由浮卡、点绿采纳/点红驳回/存疑勾选派发；
+ *   3. 推送 l1/l2 -> replace、l3 -> flag 到 Planners-note 旁路审阅队列（磁盘 .md 零污染）；
+ *   4. 真实 Playwright Chromium 打开 Planners-note：红绿成对渲染、纯删借邻字、悬停理由浮卡、点绿采纳/点红驳回/存疑勾选派发；
  *   5. proofread.mjs summary / verify-list 直接读取旁路状态与待查清单。
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -75,8 +75,8 @@ async function main() {
   const hygiene = runNode([join(SKILL_DIR, 'evals', 'test_doc_hygiene.mjs')]);
   check('文档与领域词表守卫通过', hygiene.status === 0, (hygiene.stdout || hygiene.stderr || '').trim());
 
-  const resolverCheck = runNode([join(SKILL_DIR, 'scripts', 'lib', 'planners-md.mjs'), '--check']);
-  check('planners-md 模块定位成功', resolverCheck.status === 0, resolverCheck.stderr || resolverCheck.stdout);
+  const resolverCheck = runNode([join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs'), '--check']);
+  check('planners-note 模块定位成功', resolverCheck.status === 0, resolverCheck.stderr || resolverCheck.stdout);
 
   const helpRes = runNode([PROOFREAD, '--help']);
   check('proofread.mjs --help 正常退出', helpRes.status === 0 && helpRes.stdout.includes('summary'));
@@ -131,7 +131,7 @@ async function main() {
     const dupRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'dup.json')]);
     check('重复 id → 拒绝', dupRes.status !== 0 && /重复/.test(`${dupRes.stdout}${dupRes.stderr}`));
 
-    // ---------- 推送进 Planners-md 并验证纯净无锚点 ----------
+    // ---------- 推送进 Planners-note 并验证纯净无锚点 ----------
     const pushRes = runNode([PROOFREAD, 'push', '--data', dataPath, '--surface', '--json']);
     check('proofread push --surface 退出码 0', pushRes.status === 0, pushRes.stderr || pushRes.stdout);
     const pushed = pushRes.status === 0 ? JSON.parse(pushRes.stdout) : null;
@@ -143,7 +143,7 @@ async function main() {
       pushed?.suggestions?.every((s) => !/·\s*L\d+/.test(s.reason || '') && !/\bL[123]\b/.test(s.reason || '')));
 
     // ---------- Playwright 真实浏览器端到端审阅闭环 ----------
-    const { requireModule } = await import(pathToFileURL(join(SKILL_DIR, 'scripts', 'lib', 'planners-md.mjs')).href);
+    const { requireModule } = await import(pathToFileURL(join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs')).href);
     const pmdRoot = requireModule();
     const { startServer } = await import(pathToFileURL(join(pmdRoot, 'scripts', 'lib', 'server.mjs')).href);
 
@@ -153,7 +153,7 @@ async function main() {
     try {
       const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
       await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => Boolean(window.__plannersMdApp?.editor));
+      await page.waitForFunction(() => Boolean(window.__plannersNoteApp?.editor));
       await page.waitForSelector('.cm-pmd-replace[data-suggestion-id="l1-1"]');
 
       // 1. 纯删/纯增借邻字成对呈现
@@ -199,16 +199,16 @@ async function main() {
       await page.click('.cm-pmd-replace[data-suggestion-id="l2-2"] .cm-pmd-ins');
       await page.click('.cm-pmd-replace[data-suggestion-id="l2-1"] .cm-pmd-del');
       await page.click('.cm-pmd-flag-badge[data-suggestion-id="l3-1"]');
-      await page.waitForSelector('#topbarExtSlot #verifyFlagsBtn');
-      await page.click('#topbarExtSlot #verifyFlagsBtn');
+      await page.waitForSelector('#reviewDock #verifyFlagsBtn');
+      await page.click('#reviewDock #verifyFlagsBtn');
 
       await page.waitForFunction(() => {
-        const txt = window.__plannersMdApp.editor.getContent();
+        const txt = window.__plannersNoteApp.editor.getContent();
         return txt.includes('平静地表达')
           && txt.includes('但发出去，朋友说')
           && txt.includes('玻色因配方')
           && txt.includes('对抗岁月的“抗皱”')
-          && !window.__plannersMdApp.editor.isDirty();
+          && !window.__plannersNoteApp.editor.isDirty();
       });
       await page.waitForFunction(async () => {
         const res = await fetch('/api/tasks').then((r) => r.json());
