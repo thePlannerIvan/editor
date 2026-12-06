@@ -53,8 +53,7 @@ export function requireModule(name = MODULE_NAME) {
   const dir = findModule(name);
   if (dir) return dir;
   throw new Error(
-    `找不到依赖 Skill ${name}。请将它与本 Skill 放在同一 skills 目录下：\n`
-    + `  python3 <02-skills-library>/publish_skills.py --target all\n`
+    `找不到依赖 Skill ${name}；请先运行：npx skills add https://github.com/thePlannerIvan/${name} --skill ${name}（或设 PLANNERS_MODULES_HOME）\n`
     + `已搜索路径：\n  ${moduleCandidates(name).join('\n  ')}`,
   );
 }
