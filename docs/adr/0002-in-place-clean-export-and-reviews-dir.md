@@ -1,8 +1,8 @@
 # 0002: 干净版原地覆写原稿与审阅过程收归 `_reviews/`
 
-- **Status**: superseded by `Planners-md` (`02-skills-library/docs/adr/0008-planners-md-pure-markdown-and-inline-suggestions.md`)
+- **Status**: superseded by `Planners-note`（详见库顶 `ADR-0008` / `ADR-0012`）
 
-> **收敛说明**：随着 `editor` 校稿界面融合进 `Planners-md`，磁盘 `.md` 自始至终保持 100% 纯净无锚点、由作者在编辑器点选采纳后经本地编辑事务自动落盘（`Cmd+Z` 可撤销），不再需要独立静态审阅页生成与单独干净导出步骤；过程建议与待查证清单统一由 `.planners-md/<bucket>/` 旁路管理。
+> **收敛说明**：随着 `editor` 校稿界面融合进 `Planners-note`，原稿磁盘 `.md` 自始至终保持 100% 纯净文档（无私有注释锚点）、由作者在编辑器点选修订建议（`replace`）采纳后经本地编辑事务自动落盘（`Cmd+Z` 可撤销），不再需要独立静态审阅面生成与单独干净导出步骤；过程修订建议（`replace`）与存疑标记（`flag`）统一由 `.planners-note/<bucket>/` 旁路管理。
 
 我们决定将审阅过程产物（`review-data.json`、`index.html`、`review-surface.json`、`review-feedback.json` 与原稿备份 `source.orig<扩展名>`）统一收归 `<原稿同目录>/_reviews/<文章名>-校对确认/`，并在未显式传入 `--out` / `article.clean` 时，由 `export-clean.mjs` 在首次导出前自动备份原稿至 `source.orig<扩展名>`，再以干净版原子覆写原稿路径。
 
