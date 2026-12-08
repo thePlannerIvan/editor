@@ -80,6 +80,26 @@ async function main() {
 
   const helpRes = runNode([PROOFREAD, '--help']);
   check('proofread.mjs --help 正常退出', helpRes.status === 0 && helpRes.stdout.includes('summary'));
+  const helpOut = helpRes.stdout || '';
+  const helpRequiredTokens = [
+    'article.title',
+    'article.source',
+    '/^[a-z0-9][a-z0-9-]*$/',
+    'before',
+    'after',
+    'severity',
+    'level',
+    'context',
+    'reason',
+    'direction',
+    'default',
+  ];
+  const missingHelpTokens = helpRequiredTokens.filter((token) => !helpOut.includes(token));
+  check(
+    'proofread.mjs --help 输出 --data <json> 严格必填字段契约',
+    missingHelpTokens.length === 0,
+    missingHelpTokens.length ? `missing tokens: ${missingHelpTokens.join(', ')}` : '',
+  );
 
   const workspace = mkdtempSync(join(tmpdir(), 'editor-pmd-eval-'));
   try {
@@ -130,6 +150,14 @@ async function main() {
     writeFileSync(join(workspace, 'dup.json'), JSON.stringify(dup));
     const dupRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'dup.json')]);
     check('重复 id → 拒绝', dupRes.status !== 0 && /重复/.test(`${dupRes.stdout}${dupRes.stderr}`));
+
+    for (const [label, badNth] of [['负整数 -1', -1], ['字符串 "0"', '0']]) {
+      const badL3Nth = { ...fixture, l3: [{ ...fixture.l3[0], nth: badNth }] };
+      const badL3Path = join(workspace, `bad-l3-nth-${String(badNth)}.json`);
+      writeFileSync(badL3Path, JSON.stringify(badL3Nth));
+      const l3NthRes = runNode([PROOFREAD, 'push', '--data', badL3Path]);
+      check(`非法 l3[].nth（${label}）→ 拒绝`, l3NthRes.status !== 0 && /l3\s+l3-1\.nth\s+必须是非负整数/.test(`${l3NthRes.stdout}${l3NthRes.stderr}`), `${l3NthRes.stdout}${l3NthRes.stderr}`);
+    }
 
     // ---------- 推送进 Planners-note 并验证纯净无锚点 ----------
     const pushRes = runNode([PROOFREAD, 'push', '--data', dataPath, '--surface', '--json']);

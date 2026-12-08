@@ -22,8 +22,22 @@ Usage:
 
 Subcommands:
   push         Validate l1/l2/l3 data against source .md and push replace/flag suggestions to Planners-note
-  summary      Read acceptance, rejection, pending, and flag counts directly from .planners-note/
-  verify-list  List checked flag suggestions (with reason & verifyHint) ready for web verification
+  summary      Read counts, rejected_items, verify_list, and tasks directly from .planners-note/
+  verify-list  List checked flag suggestions (with reason & verifyHint) standalone
+
+--data <review-data.json> Required Schema:
+  Top-level object: { article, l1, l2, l3 } (l1/l2/l3 are arrays; empty [] allowed)
+  - article.title   (required, non-empty string)
+  - article.source  (required, non-empty string path to source .md)
+  - id (all layers) (required, globally unique slug matching /^[a-z0-9][a-z0-9-]*$/)
+  - l1[] (replace): required: id, before (non-empty), after (string, != before)
+                    optional: type, note, all (boolean), nth (int >= 0)
+  - l2[] (replace): required: id, severity ("high" | "medium" | "low"), before (non-empty), after (string, != before)
+                    optional: tag, note, all (boolean), nth (int >= 0)
+  - l3[] (flag):    required: id, level (non-empty, e.g. 高/中/低 or high/medium/low),
+                    context (non-empty), reason (non-empty), direction (non-empty)
+                    optional: anchor (non-empty override for matching), tag, nth (int >= 0)
+  - Retired field:  do NOT pass "default" on l1/l2 (system always defaults to keeping original text).
 `;
 
 class ProofreadError extends Error {
@@ -130,6 +144,7 @@ function validateData(data) {
     if (item.anchor !== undefined) requireNonEmptyString(item.anchor, `l3 ${item.id}.anchor`);
     requireNonEmptyString(item.reason, `l3 ${item.id}.reason`);
     requireNonEmptyString(item.direction, `l3 ${item.id}.direction`);
+    if (item.nth !== undefined && (!Number.isInteger(item.nth) || item.nth < 0)) fail(`l3 ${item.id}.nth 必须是非负整数`);
   }
 }
 
