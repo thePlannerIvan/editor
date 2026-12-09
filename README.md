@@ -10,6 +10,16 @@
 ---
 
 <p align="center">
+  <a href="https://demyth.info/skills/#editor" title="在 Planner's Desk 展厅查看完整说明与安装">
+    <img src="https://demyth.info/skills/media/editor-preview-v1.webp" alt="Editor 产品交互演示：逐句精校，保留你的个人文风" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <em>逐句精校，保留你的个人文风：三层校对 · 点绿采纳 · 未点留原文 · <a href="https://demyth.info/skills/#editor">在 Planner's Desk 展厅查看完整说明与安装 ↗</a></em>
+</p>
+
+<p align="center">
   <img src="assets/showcase/editor-proofread.png" alt="Editor 三层中文校对实景：字词纠错、无遮挡理由浮卡与淡黄存疑标记" width="100%" />
 </p>
 
