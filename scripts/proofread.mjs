@@ -356,8 +356,9 @@ async function cmdPush(opts) {
   const rawDoc = readFileSync(sourcePath, 'utf8');
   if (!rawDoc.trim()) fail(`article.source 是空文件：${sourcePath}`);
 
+  const { assertWrittenArtifact } = await loadPlannersNoteModule('scripts/lib/doc-io.mjs');
   const { maskInlineCodeSpans, parseDocument } = await loadPlannersNoteModule('scripts/lib/markdown.mjs');
-  const { pushSuggestions } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
+  const { pushSuggestions, suggestionsPathFor } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
   const { buildSurface } = await loadPlannersNoteModule('scripts/planners-note.mjs');
   const pmdRoot = requireModule();
   const pmdCli = join(pmdRoot, 'scripts', 'planners-note.mjs');
@@ -366,9 +367,20 @@ async function cmdPush(opts) {
   const suggestions = locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans);
   const pushRes = await pushSuggestions(sourcePath, suggestions);
 
+  // Hard-verify source .md purity and written sidecar suggestions.json before reporting success
+  assertWrittenArtifact(sourcePath, { format: 'markdown', allowEmpty: false });
+  if (readFileSync(sourcePath, 'utf8') !== rawDoc) {
+    fail(`原稿文件在推送校对建议期间被意外修改：${sourcePath}`);
+  }
+  const sidecarSuggestionsPath = suggestionsPathFor(sourcePath);
+  assertWrittenArtifact(sidecarSuggestionsPath, { format: 'json' });
+
   let surfaceOut = null;
   if (opts.surface) {
     surfaceOut = await buildSurface({ docPath: sourcePath });
+    assertWrittenArtifact(surfaceOut.surface_path, { format: 'json' });
+    assertWrittenArtifact(surfaceOut.binding_path, { format: 'json' });
+    assertWrittenArtifact(surfaceOut.entry_path, { format: 'html' });
   }
 
   const { resolveAmbientSession } = await loadPlannersNoteModule('scripts/lib/lease.mjs');
