@@ -8,21 +8,25 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadPlannersNoteModule, requireModule } from './lib/planners-note.mjs';
 
 export const USAGE = `Editor Proofread Bridge (Planners-note)
 
 Usage:
-  node scripts/proofread.mjs push --data <review-data.json> [--surface] [--open] [--session <id>] [--json]
+  node scripts/proofread.mjs push --data <review-data.json> [--surface] [--open] [--session <id>] [--runtime <local|antigravity>] [--json]
   node scripts/proofread.mjs summary <source.md> [--json]
+  node scripts/proofread.mjs status <source.md> [--json]
   node scripts/proofread.mjs verify-list <source.md> [--json]
   node scripts/proofread.mjs --summary <source.md> [--json]
+  node scripts/proofread.mjs --status <source.md> [--json]
   node scripts/proofread.mjs --verify-list <source.md> [--json]
   node scripts/proofread.mjs --help
 
 Subcommands:
   push         Validate l1/l2/l3 data against source .md and push replace/flag suggestions to Planners-note
   summary      Read counts, rejected_items, verify_list, and tasks directly from .planners-note/
+  status       Alias of summary (includes follow-up verification suggestions and dismissed flags)
   verify-list  List checked flag suggestions (with reason & verifyHint) standalone
 
 --data <review-data.json> Required Schema:
@@ -156,15 +160,18 @@ function lineNumberAt(raw, offset) {
   return line;
 }
 
-function locateAndBuildSuggestions(rawDoc, parsedDoc, data) {
-  const searchableBlocks = parsedDoc.blocks.filter(
-    (b) => b.type !== 'code' && b.type !== 'frontmatter' && b.type !== 'hr',
-  );
+function locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans = null) {
+  const searchableBlocks = parsedDoc.blocks
+    .filter((b) => b.type !== 'code' && b.type !== 'frontmatter' && b.type !== 'hr' && b.type !== 'link_ref_def')
+    .map((b) => ({
+      block: b,
+      searchableRaw: typeof maskInlineCodeSpans === 'function' ? maskInlineCodeSpans(b.raw, '\0') : b.raw,
+    }));
 
   const findOccurrences = (needle) => {
     const hits = [];
-    for (const block of searchableBlocks) {
-      for (const rel of findAll(block.raw, needle)) {
+    for (const { block, searchableRaw } of searchableBlocks) {
+      for (const rel of findAll(searchableRaw, needle)) {
         const absFrom = block.from + rel;
         hits.push({
           from: absFrom,
@@ -287,14 +294,14 @@ function parseCli(argv) {
 
   let mode = null;
   const first = args[0];
-  if (first === 'push' || first === 'summary' || first === 'verify-list') {
+  if (first === 'push' || first === 'summary' || first === 'status' || first === 'verify-list') {
     mode = first;
     args.shift();
   }
 
   const opts = {};
   const positional = [];
-  const valueFlags = new Set(['data', 'session', 'summary', 'verify-list']);
+  const valueFlags = new Set(['data', 'session', 'runtime', 'summary', 'status', 'verify-list']);
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -320,9 +327,10 @@ function parseCli(argv) {
 
   if (!mode) {
     if (opts.summary) mode = 'summary';
+    else if (opts.status) mode = 'status';
     else if (opts['verify-list']) mode = 'verify-list';
     else if (opts.data) mode = 'push';
-    else fail('缺少子命令（push | summary | verify-list）或 --data');
+    else fail('缺少子命令（push | summary | status | verify-list）或 --data');
   }
 
   return { mode, opts, positional };
@@ -348,14 +356,14 @@ async function cmdPush(opts) {
   const rawDoc = readFileSync(sourcePath, 'utf8');
   if (!rawDoc.trim()) fail(`article.source 是空文件：${sourcePath}`);
 
-  const { parseDocument } = await loadPlannersNoteModule('scripts/lib/markdown.mjs');
+  const { maskInlineCodeSpans, parseDocument } = await loadPlannersNoteModule('scripts/lib/markdown.mjs');
   const { pushSuggestions } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
   const { buildSurface } = await loadPlannersNoteModule('scripts/planners-note.mjs');
   const pmdRoot = requireModule();
   const pmdCli = join(pmdRoot, 'scripts', 'planners-note.mjs');
 
   const parsedDoc = parseDocument(rawDoc);
-  const suggestions = locateAndBuildSuggestions(rawDoc, parsedDoc, data);
+  const suggestions = locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans);
   const pushRes = await pushSuggestions(sourcePath, suggestions);
 
   let surfaceOut = null;
@@ -363,17 +371,35 @@ async function cmdPush(opts) {
     surfaceOut = await buildSurface({ docPath: sourcePath });
   }
 
+  const { resolveAmbientSession } = await loadPlannersNoteModule('scripts/lib/lease.mjs');
+  const ambient = resolveAmbientSession({
+    sessionId: opts.session || null,
+    runtime: opts.runtime || null,
+  });
+  const explicitRuntime = typeof opts.runtime === 'string' && opts.runtime.trim() ? opts.runtime.trim() : null;
+
   if (opts.open) {
     const openArgs = [pmdCli, 'open', sourcePath, '--open'];
-    if (opts.session) openArgs.push('--session', String(opts.session));
+    if (ambient.sessionId) openArgs.push('--session', ambient.sessionId);
+    if (explicitRuntime || (ambient.sessionId && ambient.runtime === 'antigravity')) {
+      openArgs.push('--runtime', explicitRuntime || ambient.runtime);
+    }
     const child = spawn(process.execPath, openArgs, { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
     child.unref();
   }
+
+  const forwardedFlags = [
+    ...(ambient.sessionId ? [`--session "${ambient.sessionId}"`] : []),
+    ...(explicitRuntime ? [`--runtime "${explicitRuntime}"`] : (ambient.sessionId && ambient.runtime === 'antigravity' ? ['--runtime "antigravity"'] : [])),
+  ].join(' ');
+  const flagSuffix = forwardedFlags ? ` ${forwardedFlags}` : '';
 
   const out = {
     ok: true,
     doc_path: sourcePath,
     title: data.article.title,
+    ...(ambient.sessionId ? { session_id: ambient.sessionId } : {}),
     pushed: {
       total: suggestions.length,
       replace: suggestions.filter((s) => s.kind === 'replace').length,
@@ -382,8 +408,8 @@ async function cmdPush(opts) {
     suggestions: pushRes.added,
     ...(surfaceOut ? { surface_path: surfaceOut.surface_path, entry_path: surfaceOut.entry_path } : {}),
     next_cmds: {
-      open: `node "${pmdCli}" open "${sourcePath}" --open`,
-      wait: `node "${pmdCli}" wait "${sourcePath}"`,
+      open: `node "${pmdCli}" open "${sourcePath}"${flagSuffix} --open`,
+      wait: `node "${pmdCli}" wait "${sourcePath}"${flagSuffix}`,
       surface: `node "${pmdCli}" surface "${sourcePath}" --json`,
       summary: `node "${join(import.meta.dirname, 'proofread.mjs')}" summary "${sourcePath}" --json`,
     },
@@ -401,8 +427,8 @@ async function readEditorState(docArg) {
     listSuggestions(sourcePath),
     listTasks(sourcePath),
   ]);
-  const editorSuggestions = suggestions.filter((s) => s.source === 'editor');
-  const list = editorSuggestions.length > 0 ? editorSuggestions : suggestions;
+  // Count all proofreading & follow-up verification suggestions while excluding 3-way merge external conflicts
+  const list = suggestions.filter((s) => s.source !== 'external');
   return { sourcePath, suggestions: list, tasks };
 }
 
@@ -419,6 +445,7 @@ async function cmdSummary(docArg) {
     flag_total: flags.length,
     flag_checked: flags.filter((s) => s.status === 'checked').length,
     flag_pending: flags.filter((s) => s.status === 'pending').length,
+    flag_dismissed: flags.filter((s) => s.status === 'dismissed').length,
     flag_rejected: flags.filter((s) => s.status === 'rejected').length,
   };
   const rejectedItems = replaces
@@ -478,12 +505,24 @@ async function main() {
   }
   if (mode === 'push') return cmdPush(opts);
   if (mode === 'summary') return cmdSummary(opts.summary && opts.summary !== true ? opts.summary : positional[0]);
+  if (mode === 'status') return cmdSummary(opts.status && opts.status !== true ? opts.status : positional[0]);
   if (mode === 'verify-list') return cmdVerifyList(opts['verify-list'] && opts['verify-list'] !== true ? opts['verify-list'] : positional[0]);
   fail(`未知子命令：${mode}`);
 }
 
-main().catch((err) => {
-  const msg = err?.message ?? String(err);
-  process.stderr.write(`\n✗ ${msg}\n`);
-  process.exit(1);
-});
+const isCli = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (isCli) {
+  main().catch((err) => {
+    const msg = err?.message ?? String(err);
+    process.stderr.write(`\n✗ ${msg}\n`);
+    process.exit(1);
+  });
+}

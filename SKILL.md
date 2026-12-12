@@ -24,8 +24,8 @@ description: 对中文文章执行字词标点、表达建议与事实存疑三�
 | 工具 | 用途与输入 | 调用时机（Seam） | 结果消费 |
 |---|---|---|---|
 | `node "<E>/scripts/proofread.mjs" push` | 校验校对 JSON 锚点唯一性与非重叠，转推 `replace`/`flag` 至 `Planners-note`（DSH 侧栏加 `--surface`） | 完成 Step 1 全文校对并写好 JSON 后 | 确认 `ok: true` 及推送数量；消费 `surface_path`（交 `review_open`）或 `next_cmds` 打开审阅 |
-| `planners-note`（`open` / `wait` / `suggest`） | 本地打开审阅页、阻塞等待审阅回流，或回流推送查证修订/清标记 | `push` 后交付本地审阅，或 Step 3 查证获确认后推修订 | 等待作者审阅完成或派发 `flag_verify` 任务 |
-| `node "<E>/scripts/proofread.mjs" summary` | 读取 `counts`、`rejected_items`、`verify_list`（已含勾选存疑清单）与 `tasks`（仅需单独导存疑时另跑 `verify-list`） | 作者审阅完成或点击「查证选中存疑」回到对话时 | 提取 `verify_list` 联网核实，读取 `rejected_items` 判断风格记忆 |
+| `planners-note`（`open` / `wait` / `suggest`） | 本地打开编辑器、阻塞等待审阅回流，或回流推送查证修订/显式清除存疑标记（`--dismiss <id>`） | `push` 后交付本地审阅，或 Step 3 查证获确认后推修订/消标 | 等待作者审阅完成或派发 `flag_verify` 任务 |
+| `node "<E>/scripts/proofread.mjs" summary`（或 `status`） | 读取 `counts`、`rejected_items`、`verify_list`（已含勾选存疑清单）与 `tasks`（仅需单独导存疑时另跑 `verify-list`） | 作者审阅完成或点击「查证选中存疑」回到对话时 | 提取 `verify_list` 联网核实，读取 `rejected_items` 判断风格记忆 |
 | [校对方法论](references/proofreading-methodology.md) 与 [风格记忆](references/memory.md) | 中文三层校对高频雷区与个人风格记忆 | Step 1 全文校对前必读；Step 4 仅出现重复偏好时追加 | 校准三层尺度并自动避让个人习惯 |
 
 ## 执行路线（Playbook）
@@ -51,11 +51,11 @@ description: 对中文文章执行字词标点、表达建议与事实存疑三�
 3. **Step 2：校验推送并在 Planners-note 中审阅**
    - 将校对 JSON 写入临时或审阅文件，运行 `node "<E>/scripts/proofread.mjs" push --data <json>`（DSH 侧栏宿主加 `--surface`）：
      - **DSH 侧栏宿主**：把 `push` 返回的 `surface_path` 交给宿主侧栏工具 `review_open` 打开审阅侧栏；
-     - **本地宿主**：按 `push` 返回的 `next_cmds.open`（`planners-note open <原稿.md> --open`）与 `next_cmds.wait` 启动审阅页并等待审阅完成。
+     - **本地宿主**：按 `push` 返回的 `next_cmds.open`（`planners-note open <原稿.md> --open`）与 `next_cmds.wait` 在本地浏览器打开 `Planners-note` 并等待审阅完成。
    - **完成判据**：`push` 返回 `ok: true`，原稿磁盘 `.md` 逐字节无改动，且作者已在 `Planners-note` 中看到内联修订与存疑标记。
 4. **Step 3：查证存疑与输出摘要**
-   - 作者完成审阅或派发 `flag_verify` 后，运行 `node "<E>/scripts/proofread.mjs" summary <原稿.md> --json`（输出已包含 `verify_list`、`counts` 与 `rejected_items`）：
-     - 若 `verify_list` 非空：逐条联网核查（优先一手来源），把 `{原文, 查证结论, 来源链接, 建议修改}` 交回对话，**停顿等待作者明确确认**后再调用 `planners-note suggest` 推入修订建议（`replace`）或清除存疑标记（`flag`）。
+   - 作者完成审阅或派发 `flag_verify` 后，运行 `node "<E>/scripts/proofread.mjs" summary <原稿.md> --json`（或 `status`，输出已包含 `verify_list`、`counts` 与 `rejected_items`）：
+     - 若 `verify_list` 非空：逐条联网核查（优先一手来源），把 `{原文, 查证结论, 来源链接, 建议修改}` 交回对话，**停顿等待作者明确确认**后再调用 `planners-note suggest` 推入修订建议（`replace`），或对已核实无误的条目运行 `planners-note suggest <原稿.md> --dismiss <id>` 显式清除存疑标记（`flag`）。
      - 输出简洁校对摘要（采纳 X 处、驳回 M 处、未点保留 N 处、存疑查证情况）；最终交付的干净版即为磁盘上已自动保存的纯净文档。
    - **完成判据**：所有勾选存疑项已核查并获作者确认，校对摘要完整呈现。
 5. **Step 4：轻量风格记忆**

@@ -2,12 +2,12 @@
 /**
  * editor 融合 Planners-note 后的全链路回归网：
  *   1. 文档与词表卫生检查 + 已退役旧生成器清理检查；
- *   2. proofread.mjs 参数解析、--help、与数据校验闸门（废除 default / 缺源 / 找不到 / 多义 / 重叠 / 代码块保护 / 清洗行号）；
+ *   2. proofread.mjs 参数解析、--help、与数据校验门禁（废除 default / 缺源 / 找不到 / 多义 / 重叠 / 代码块与行内代码保护 / 清洗行号）；
  *   3. 推送 l1/l2 -> replace、l3 -> flag 到 Planners-note 旁路审阅队列（磁盘 .md 零污染）；
  *   4. 真实 Playwright Chromium 打开 Planners-note：红绿成对渲染、纯删借邻字、悬停理由浮卡、点绿采纳/点红驳回/存疑勾选派发；
  *   5. proofread.mjs summary / verify-list 直接读取旁路状态与待查清单。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -73,7 +73,7 @@ const FIXTURE = {
 
 async function main() {
   const hygiene = runNode([join(SKILL_DIR, 'evals', 'test_doc_hygiene.mjs')]);
-  check('文档与领域词表守卫通过', hygiene.status === 0, (hygiene.stdout || hygiene.stderr || '').trim());
+  check('文档与领域词表门禁通过', hygiene.status === 0, (hygiene.stdout || hygiene.stderr || '').trim());
 
   const resolverCheck = runNode([join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs'), '--check']);
   check('planners-note 模块定位成功', resolverCheck.status === 0, resolverCheck.stderr || resolverCheck.stdout);
@@ -109,7 +109,7 @@ async function main() {
     const fixture = { ...FIXTURE, article: { title: '夹具文章', source: articlePath } };
     writeFileSync(dataPath, `${JSON.stringify(fixture, null, 2)}\n`, 'utf8');
 
-    // ---------- 校验闸门正反例 ----------
+    // ---------- 校验门禁正反例 ----------
     const withDefault = { ...fixture, l1: [{ id: 'l1-d', type: 'x', before: '能够平静的表达', after: '能够平静地表达', default: 'reject' }] };
     writeFileSync(join(workspace, 'with-default.json'), JSON.stringify(withDefault));
     const defRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'with-default.json')]);
@@ -124,6 +124,60 @@ async function main() {
     writeFileSync(join(workspace, 'in-code.json'), JSON.stringify(inCode));
     const codeRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'in-code.json')]);
     check('代码块内容不参与校对锚定 → 拒绝', codeRes.status !== 0 && /锚点没找到/.test(`${codeRes.stdout}${codeRes.stderr}`));
+
+    // 行内代码（`...`）与链接引用定义块（[ref]: ...）屏蔽测试
+    const shieldingMdPath = join(workspace, 'shielding.md');
+    writeFileSync(shieldingMdPath, [
+      '# 行内代码与引用定义屏蔽',
+      '',
+      '技术键名 `波色因术语` 保持原样，而正文里的波色因术语应当改为玻色因术语，详见 [参考资料][ref-bosein]。',
+      '',
+      '另外，只出现在代码里的 `独家内部键名` 不应被校对命中。',
+      '',
+      '[ref-bosein]: https://example.com/bosein "波色因术语与仅在引用定义中的词条"',
+      '',
+    ].join('\n'), 'utf8');
+
+    const onlyInlineCodeData = {
+      article: { title: '屏蔽测试', source: shieldingMdPath },
+      l1: [{ id: 'l1-inline-code', type: '错字', before: '独家内部键名', after: '外部键名' }],
+      l2: [],
+      l3: [],
+    };
+    writeFileSync(join(workspace, 'only-inline-code.json'), JSON.stringify(onlyInlineCodeData));
+    const onlyInlineRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'only-inline-code.json')]);
+    check('行内代码（`...`）内容不参与校对锚定 → 拒绝', onlyInlineRes.status !== 0 && /锚点没找到/.test(`${onlyInlineRes.stdout}${onlyInlineRes.stderr}`));
+
+    const onlyLinkDefData = {
+      article: { title: '屏蔽测试', source: shieldingMdPath },
+      l1: [{ id: 'l1-link-def', type: '错字', before: '仅在引用定义中的词条', after: '改后词条' }],
+      l2: [],
+      l3: [],
+    };
+    writeFileSync(join(workspace, 'only-link-def.json'), JSON.stringify(onlyLinkDefData));
+    const onlyLinkDefRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'only-link-def.json')]);
+    check('链接引用定义块（[ref]: ...）内容不参与校对锚定 → 拒绝', onlyLinkDefRes.status !== 0 && /锚点没找到/.test(`${onlyLinkDefRes.stdout}${onlyLinkDefRes.stderr}`));
+
+    const prosePlusCodeAndDefData = {
+      article: { title: '屏蔽测试', source: shieldingMdPath },
+      l1: [{ id: 'l1-prose-only', type: '错字', before: '波色因术语', after: '玻色因术语' }],
+      l2: [],
+      l3: [],
+    };
+    writeFileSync(join(workspace, 'prose-plus-code.json'), JSON.stringify(prosePlusCodeAndDefData));
+    const proseOnlyRes = runNode([PROOFREAD, 'push', '--data', join(workspace, 'prose-plus-code.json'), '--session', 'sess-shield-99', '--runtime', 'antigravity', '--json']);
+    check('同词同时出现在行内代码、链接引用定义与正文时：不误报多义且精准命中正文唯一处', proseOnlyRes.status === 0, proseOnlyRes.stderr || proseOnlyRes.stdout);
+    const proseOnlyOut = proseOnlyRes.status === 0 ? JSON.parse(proseOnlyRes.stdout) : null;
+    check(
+      'proofread push 透传 --session 与 --runtime 到 next_cmds.{open,wait}',
+      Boolean(
+        proseOnlyOut?.next_cmds?.open?.includes('--session "sess-shield-99"')
+        && proseOnlyOut?.next_cmds?.open?.includes('--runtime "antigravity"')
+        && proseOnlyOut?.next_cmds?.wait?.includes('--session "sess-shield-99"')
+        && proseOnlyOut?.next_cmds?.wait?.includes('--runtime "antigravity"'),
+      ),
+      JSON.stringify(proseOnlyOut?.next_cmds),
+    );
 
     const ambiguous = { ...fixture, l1: [{ id: 'l1-a', type: 'x', before: '粘稠', after: '黏稠' }] };
     writeFileSync(join(workspace, 'ambiguous.json'), JSON.stringify(ambiguous));
@@ -271,6 +325,88 @@ async function main() {
     const verifyRes = runNode([PROOFREAD, '--verify-list', articlePath, '--json']);
     check('proofread --verify-list 返回勾选的存疑项与核查方向',
       verifyRes.status === 0 && JSON.parse(verifyRes.stdout).items.some((it) => it.id === 'l3-1' && it.verifyHint.includes('费尔巴哈')));
+
+    // ---------- 查证回流：补推 source=agent 建议、排除 source=external 冲突、显式消标 flag 与 status 子命令 ----------
+    const pmdCliPath = join(pmdRoot, 'scripts', 'planners-note.mjs');
+    const followupPayloadPath = join(workspace, 'followup.json');
+    writeFileSync(followupPayloadPath, JSON.stringify({
+      suggestions: [
+        {
+          id: 'followup-agent-1',
+          kind: 'replace',
+          source: 'agent',
+          anchor: { exact: '投放成本很低' },
+          replacement: '获客投放成本很低',
+          reason: '查证后补充口径限定',
+        },
+        {
+          id: 'external-conflict-1',
+          kind: 'replace',
+          source: 'external',
+          anchor: { exact: '无序列表第一项' },
+          replacement: '外部冲突第一项',
+          reason: '3-way merge conflict',
+        },
+      ],
+    }), 'utf8');
+    const followupPush = runNode([pmdCliPath, 'suggest', articlePath, '--file', followupPayloadPath, '--dismiss', 'l3-1']);
+    check('planners-note suggest 支持补推查证建议并同步 --dismiss 清除已核实无误的 flag', followupPush.status === 0, followupPush.stderr || followupPush.stdout);
+
+    const statusRes = runNode([PROOFREAD, 'status', articlePath, '--json']);
+    check('proofread status 子命令正常退出', statusRes.status === 0, statusRes.stderr || statusRes.stdout);
+    const statusJson = statusRes.status === 0 ? JSON.parse(statusRes.stdout) : null;
+    equal(
+      'status/summary 计入查证补推的 agent 建议、排除 external 合并冲突、并反映 flag_dismissed=1',
+      statusJson ? [
+        statusJson.counts.replace_total,
+        statusJson.counts.pending,
+        statusJson.counts.flag_checked,
+        statusJson.counts.flag_dismissed,
+        statusJson.verify_list.length,
+      ] : null,
+      [9, 4, 0, 1, 0],
+    );
+
+    const statusFlagRes = runNode([PROOFREAD, '--status', articlePath, '--json']);
+    check('proofread --status 标志正常退出且输出一致', statusFlagRes.status === 0 && JSON.parse(statusFlagRes.stdout).counts.flag_dismissed === 1);
+
+    // ---------- 符号链接路径调用与跨运行时目录模块发现 ----------
+    const symlinkBinDir = join(workspace, 'symlink-bin');
+    mkdirSync(symlinkBinDir, { recursive: true });
+    const symlinkProofread = join(symlinkBinDir, 'proofread-link.mjs');
+    const symlinkResolver = join(symlinkBinDir, 'planners-note-resolver-link.mjs');
+    const symlinkHygiene = join(symlinkBinDir, 'doc-hygiene-link.mjs');
+    symlinkSync(PROOFREAD, symlinkProofread);
+    symlinkSync(join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs'), symlinkResolver);
+    symlinkSync(join(SKILL_DIR, 'evals', 'test_doc_hygiene.mjs'), symlinkHygiene);
+
+    const symProofRes = runNode([symlinkProofread, 'status', articlePath, '--json']);
+    check('经符号链接调用 proofread.mjs 仍正常执行主模块并输出 JSON', symProofRes.status === 0 && symProofRes.stdout.trim().startsWith('{'), symProofRes.stderr || symProofRes.stdout);
+
+    const symResolverRes = runNode([symlinkResolver, '--check']);
+    check('经符号链接调用 scripts/lib/planners-note.mjs --check 不静默吞掉输出', symResolverRes.status === 0 && symResolverRes.stdout.includes('"ok": true'), symResolverRes.stderr || symResolverRes.stdout);
+
+    const symHygieneRes = runNode([symlinkHygiene]);
+    check('经符号链接调用 evals/test_doc_hygiene.mjs 仍正常执行断言', symHygieneRes.status === 0 && symHygieneRes.stdout.includes('passed'), symHygieneRes.stderr || symHygieneRes.stdout);
+
+    // 跨运行时目录发现：editor 安装在 ~/.gemini/config/skills/editor，而 planners-note 安装在 ~/.codex/skills/planners-note
+    const fakeHome = join(workspace, 'fake-home');
+    const isolatedEditorDir = join(fakeHome, '.gemini', 'config', 'skills', 'editor');
+    const crossRuntimePmdDir = join(fakeHome, '.codex', 'skills', 'planners-note');
+    mkdirSync(join(fakeHome, '.gemini', 'config', 'skills'), { recursive: true });
+    mkdirSync(join(fakeHome, '.codex', 'skills'), { recursive: true });
+    cpSync(join(SKILL_DIR, 'scripts'), join(isolatedEditorDir, 'scripts'), { recursive: true });
+    symlinkSync(pmdRoot, crossRuntimePmdDir);
+
+    const crossEnv = { ...process.env, HOME: fakeHome };
+    delete crossEnv.PLANNERS_NOTE_HOME;
+    delete crossEnv.PLANNERS_MODULES_HOME;
+    const crossCheckRes = runNode([join(isolatedEditorDir, 'scripts', 'lib', 'planners-note.mjs'), '--check'], { env: crossEnv });
+    check(
+      '跨运行时目录（~/.gemini/.../editor -> ~/.codex/skills/planners-note）自动定位成功',
+      crossCheckRes.status === 0 && crossCheckRes.stdout.includes('.codex/skills/planners-note'),
+      crossCheckRes.stderr || crossCheckRes.stdout,
+    );
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -78,11 +78,15 @@ export async function waitFor(predicate, timeoutMs, label) {
 
 export async function loadPlaywright() {
   const req = createRequire(import.meta.url);
+  if (process.env.PLAYWRIGHT_MODULE_PATH) {
+    return req(process.env.PLAYWRIGHT_MODULE_PATH);
+  }
   try {
     return req('playwright');
   } catch {
     const cleanEnv = { ...process.env };
     delete cleanEnv.npm_config_prefix;
+    delete cleanEnv.NPM_CONFIG_PREFIX;
     const globalRoot = execSync('npm root -g', { encoding: 'utf8', env: cleanEnv }).trim();
     return req(join(globalRoot, 'playwright'));
   }

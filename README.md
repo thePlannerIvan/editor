@@ -93,7 +93,7 @@ npx skills add https://github.com/thePlannerIvan/editor --skill editor -y
 
 ### 依赖解析与命令行桥接（`scripts/proofread.mjs`）
 
-- 依赖解析器 `scripts/lib/planners-note.mjs` 依次查找 `$PLANNERS_MODULES_HOME/planners-note`、祖先平铺兄弟目录或 monorepo 分类目录（只解析、不自动克隆）。
+- 依赖解析器 `scripts/lib/planners-note.mjs` 依次查找 `$PLANNERS_NOTE_HOME`、`$PLANNERS_MODULES_HOME/planners-note`、祖先平铺兄弟/分类目录及各运行时用户 Skill 目录（只解析、不自动克隆）。
 
 ```bash
 # 检查 planners-note 依赖解析
@@ -105,8 +105,9 @@ node scripts/proofread.mjs --help
 # 校验 l1/l2/l3 并推送至 Planners-note 旁路队列
 node scripts/proofread.mjs push --data suggestions.json
 
-# 读取采纳统计与已勾选待联网核查的存疑清单
+# 读取采纳统计（含查证补推建议与已消标存疑）及已勾选待联网核查的存疑清单
 node scripts/proofread.mjs summary path/to/article.md
+node scripts/proofread.mjs status path/to/article.md
 node scripts/proofread.mjs verify-list path/to/article.md
 ```
 
