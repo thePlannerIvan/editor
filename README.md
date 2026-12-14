@@ -93,7 +93,7 @@ npx skills add https://github.com/thePlannerIvan/editor --skill editor -y
 
 ### 依赖解析与命令行桥接（`scripts/proofread.mjs`）
 
-- 依赖解析器 `scripts/lib/planners-note.mjs` 依次查找 `$PLANNERS_NOTE_HOME`、`$PLANNERS_MODULES_HOME/planners-note`、祖先平铺兄弟/分类目录及各运行时用户 Skill 目录（只解析、不自动克隆）。
+- 依赖解析器 `scripts/lib/planners-note.mjs` 依次查找 `$PLANNERS_NOTE_HOME`、`$PLANNERS_MODULES_HOME/planners-note`、祖先平铺兄弟/分类目录及各运行时用户 Skill 目录（只解析、不自动克隆），并仅通过 `Planners-note` 公开 ESM API 入口（`scripts/api.mjs`）交互。
 
 ```bash
 # 检查 planners-note 依赖解析

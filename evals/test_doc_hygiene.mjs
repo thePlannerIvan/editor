@@ -6,7 +6,7 @@
  *   3. Skill 文档与测试不包含禁用词（审阅页/修订页/闸门/守卫/护栏/防线/工作稿/红字删除线/红色删除线）或旧规则引用；
  *   4. 已退役独立 HTML 校对导出脚本已彻底清理。
  */
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createReporter } from './lib/helpers.mjs';
@@ -67,6 +67,56 @@ for (const docName of ['SKILL.md', 'README.md']) {
 
 const evalRunText = readFileSync(join(SKILL_DIR, 'evals', 'run.mjs'), 'utf8');
 check('evals/run.mjs 零禁用词（闸门/守卫等）', !/(?:闸门|护栏|防线|守卫)/.test(evalRunText), evalRunText.match(/(?:闸门|护栏|防线|守卫)/)?.[0]);
+
+function collectJsFiles(dir) {
+  const out = [];
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectJsFiles(full));
+    else if (entry.isFile() && /\.(?:m?js)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+const codeFiles = [
+  ...collectJsFiles(join(SKILL_DIR, 'scripts')),
+  ...collectJsFiles(join(SKILL_DIR, 'evals')),
+].filter((file) => realpathSync(file) !== realpathSync(fileURLToPath(import.meta.url)));
+
+const internalPlannersNoteImportRe = /(?:loadPlannersNoteModule\s*\(|scripts\/lib\/(?!planners-note\.mjs)[a-z0-9-]+\.mjs|['"`]scripts['"`]\s*,\s*['"`]lib['"`]\s*,\s*['"`](?!planners-note\.mjs)[a-z0-9-]+\.mjs['"`]|import\([^)]*(?:scripts\/planners-note\.mjs|['"`]scripts['"`]\s*,\s*['"`]planners-note\.mjs['"`]))/;
+const retiredVerifyHintRe = /\bverifyHint\b/;
+const retiredReviewDockSelectorRe = /#reviewDock\b|\.review-dock\b/;
+
+for (const file of codeFiles) {
+  const rel = file.slice(SKILL_DIR.length + 1);
+  const src = readFileSync(file, 'utf8');
+  check(
+    `${rel} 零直连 planners-note 内部模块导入（仅走 scripts/api.mjs 公开接缝）`,
+    !internalPlannersNoteImportRe.test(src),
+    src.match(internalPlannersNoteImportRe)?.[0],
+  );
+  check(
+    `${rel} 已彻底清除已退役 verifyHint 字段`,
+    !retiredVerifyHintRe.test(src),
+    src.match(retiredVerifyHintRe)?.[0],
+  );
+  check(
+    `${rel} 不耦合已退役 #reviewDock 选择器`,
+    !retiredReviewDockSelectorRe.test(src),
+    src.match(retiredReviewDockSelectorRe)?.[0],
+  );
+}
+
+const skillMdText = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8');
+check(
+  'SKILL.md 明确本地 wait 原子认领（无需冗余 tasks --take）与单一规范 suggest --dismiss',
+  /wait/.test(skillMdText)
+    && /原子认领/.test(skillMdText)
+    && /无需.*tasks --take/.test(skillMdText)
+    && /suggest\s+[^\n]*--dismiss/.test(skillMdText),
+);
+check('SKILL.md 已清除已退役 verifyHint 引用', !retiredVerifyHintRe.test(skillMdText));
 
 const isCli = (() => {
   if (!process.argv[1]) return false;

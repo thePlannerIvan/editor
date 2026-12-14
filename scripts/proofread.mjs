@@ -3,13 +3,13 @@
  * Thin bridge CLI converging `editor` 3-layer proofreading onto `Planners-note`:
  *   - push / --data: validate l1/l2/l3 against pure .md, translate to replace/flag, push to Planners-note
  *   - summary / --summary: read accepted/rejected/pending counts & rejected items from .planners-note/
- *   - verify-list / --verify-list: read checked flag items & verify hints from .planners-note/
+ *   - verify-list / --verify-list: read checked flag items & detail/direction from .planners-note/
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPlannersNoteModule, requireModule } from './lib/planners-note.mjs';
+import { loadPlannersNoteApi, plannersNoteCliPath } from './lib/planners-note.mjs';
 
 export const USAGE = `Editor Proofread Bridge (Planners-note)
 
@@ -27,7 +27,7 @@ Subcommands:
   push         Validate l1/l2/l3 data against source .md and push replace/flag suggestions to Planners-note
   summary      Read counts, rejected_items, verify_list, and tasks directly from .planners-note/
   status       Alias of summary (includes follow-up verification suggestions and dismissed flags)
-  verify-list  List checked flag suggestions (with reason & verifyHint) standalone
+  verify-list  List checked flag suggestions (with reason & detail/direction) standalone
 
 --data <review-data.json> Required Schema:
   Top-level object: { article, l1, l2, l3 } (l1/l2/l3 are arrays; empty [] allowed)
@@ -39,9 +39,13 @@ Subcommands:
   - l2[] (replace): required: id, severity ("high" | "medium" | "low"), before (non-empty), after (string, != before)
                     optional: tag, note, all (boolean), nth (int >= 0)
   - l3[] (flag):    required: id, level (non-empty, e.g. 高/中/低 or high/medium/low),
-                    context (non-empty), reason (non-empty), direction (non-empty)
+                    context (non-empty), reason (non-empty), direction (non-empty; formatted into Planners-note neutral detail as "核查方向：...")
                     optional: anchor (non-empty override for matching), tag, nth (int >= 0)
   - Retired field:  do NOT pass "default" on l1/l2 (system always defaults to keeping original text).
+
+Planners-note v2.0 Collaboration:
+  - Local \`wait\` atomically claims waking tasks (no redundant \`tasks --take\` needed in local mode).
+  - Dismiss resolved flags via the single canonical path: \`planners-note suggest <source.md> --dismiss <id>\`.
 `;
 
 class ProofreadError extends Error {
@@ -53,8 +57,35 @@ class ProofreadError extends Error {
 
 const fail = (msg) => { throw new ProofreadError(msg); };
 
+const VERIFY_DETAIL_PREFIX = '核查方向：';
+
 function cleanTag(value) {
   return String(value || '').replace(/\s*·\s*L\d+\s*$/i, '').trim();
+}
+
+function formatVerifyDetail(direction) {
+  const trimmed = String(direction || '').trim();
+  if (!trimmed) return '';
+  return /^核查方向[:：]/.test(trimmed) ? trimmed : `${VERIFY_DETAIL_PREFIX}${trimmed}`;
+}
+
+function stripVerifyDetailPrefix(detail) {
+  return String(detail || '').replace(/^核查方向[:：]\s*/, '').trim();
+}
+
+function formatVerifyItem(s) {
+  const detail = typeof s.detail === 'string' ? s.detail : '';
+  return {
+    id: s.id,
+    exact: s.anchor?.exact ?? '',
+    headingPath: s.anchor?.headingPath ?? [],
+    prefix: s.anchor?.prefix ?? '',
+    suffix: s.anchor?.suffix ?? '',
+    reason: s.reason ?? '',
+    detail,
+    direction: stripVerifyDetailPrefix(detail),
+    status: s.status,
+  };
 }
 
 function requireNonEmptyString(value, where) {
@@ -239,6 +270,7 @@ function locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans 
         id: selected.length > 1 ? `${item.id}__${idx + 1}` : item.id,
         kind: 'replace',
         source: 'editor',
+        exact: before,
         from: occ.from,
         to: occ.to,
         replacement: after,
@@ -275,11 +307,12 @@ function locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans 
       id: item.id,
       kind: 'flag',
       source: 'editor',
+      exact: needle,
       from: occ.from,
       to: occ.to,
       reason,
+      detail: formatVerifyDetail(item.direction),
       severity: levelSeverity(item.level),
-      verifyHint: item.direction,
     });
   }
 
@@ -356,34 +389,50 @@ async function cmdPush(opts) {
   const rawDoc = readFileSync(sourcePath, 'utf8');
   if (!rawDoc.trim()) fail(`article.source 是空文件：${sourcePath}`);
 
-  const { assertWrittenArtifact } = await loadPlannersNoteModule('scripts/lib/doc-io.mjs');
-  const { maskInlineCodeSpans, parseDocument } = await loadPlannersNoteModule('scripts/lib/markdown.mjs');
-  const { pushSuggestions, suggestionsPathFor } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
-  const { buildSurface } = await loadPlannersNoteModule('scripts/planners-note.mjs');
-  const pmdRoot = requireModule();
-  const pmdCli = join(pmdRoot, 'scripts', 'planners-note.mjs');
+  const {
+    buildSurface,
+    maskInlineCodeSpans,
+    parseDocument,
+    pushSuggestions,
+    resolveAmbientSession,
+  } = await loadPlannersNoteApi();
+  const pmdCli = plannersNoteCliPath();
 
   const parsedDoc = parseDocument(rawDoc);
   const suggestions = locateAndBuildSuggestions(rawDoc, parsedDoc, data, maskInlineCodeSpans);
-  const pushRes = await pushSuggestions(sourcePath, suggestions);
+  const pushRes = await pushSuggestions(sourcePath, { suggestions });
 
-  // Hard-verify source .md purity and written sidecar suggestions.json before reporting success
-  assertWrittenArtifact(sourcePath, { format: 'markdown', allowEmpty: false });
+  // Belt-and-suspenders pure .md check (Planners-note enforces sidecar artifact integrity internally)
   if (readFileSync(sourcePath, 'utf8') !== rawDoc) {
     fail(`原稿文件在推送校对建议期间被意外修改：${sourcePath}`);
   }
-  const sidecarSuggestionsPath = suggestionsPathFor(sourcePath);
-  assertWrittenArtifact(sidecarSuggestionsPath, { format: 'json' });
+
+  const added = Array.isArray(pushRes?.added) ? pushRes.added : [];
+  const dismissed = Array.isArray(pushRes?.dismissed) ? pushRes.dismissed : [];
+  const rejected = Array.isArray(pushRes?.rejected) ? pushRes.rejected : [];
+  if (!pushRes?.ok || rejected.length > 0) {
+    const details = rejected
+      .map((r) => {
+        const candNote = Array.isArray(r.candidates) && r.candidates.length > 0
+          ? ` [candidates: ${r.candidates.map((c) => `nth=${c.nth}@L${c.line}`).join(', ')}]`
+          : '';
+        return `  · [${r.index ?? '?'}] ${r.id ?? '(no-id)'} (${r.code ?? 'rejected'}): ${r.message ?? '未知原因'}${candNote}`;
+      })
+      .join('\n');
+    fail(
+      `Planners-note 拒绝了 ${rejected.length} 条校对建议（status=${pushRes?.status ?? 'rejected'}，已写入 ${added.length} 条）：\n`
+      + `${details || '  · 未返回具体拒绝原因'}`,
+    );
+  }
 
   let surfaceOut = null;
   if (opts.surface) {
     surfaceOut = await buildSurface({ docPath: sourcePath });
-    assertWrittenArtifact(surfaceOut.surface_path, { format: 'json' });
-    assertWrittenArtifact(surfaceOut.binding_path, { format: 'json' });
-    assertWrittenArtifact(surfaceOut.entry_path, { format: 'html' });
+    if (readFileSync(sourcePath, 'utf8') !== rawDoc) {
+      fail(`原稿文件在构建审阅面期间被意外修改：${sourcePath}`);
+    }
   }
 
-  const { resolveAmbientSession } = await loadPlannersNoteModule('scripts/lib/lease.mjs');
   const ambient = resolveAmbientSession({
     sessionId: opts.session || null,
     runtime: opts.runtime || null,
@@ -409,15 +458,20 @@ async function cmdPush(opts) {
 
   const out = {
     ok: true,
+    status: pushRes.status ?? 'ok',
+    partial: false,
     doc_path: sourcePath,
     title: data.article.title,
     ...(ambient.sessionId ? { session_id: ambient.sessionId } : {}),
     pushed: {
-      total: suggestions.length,
-      replace: suggestions.filter((s) => s.kind === 'replace').length,
-      flag: suggestions.filter((s) => s.kind === 'flag').length,
+      total: added.length,
+      replace: added.filter((s) => s.kind === 'replace').length,
+      flag: added.filter((s) => s.kind === 'flag').length,
     },
-    suggestions: pushRes.added,
+    added,
+    dismissed,
+    rejected: [],
+    suggestions: added,
     ...(surfaceOut ? { surface_path: surfaceOut.surface_path, entry_path: surfaceOut.entry_path } : {}),
     next_cmds: {
       open: `node "${pmdCli}" open "${sourcePath}"${flagSuffix} --open`,
@@ -434,7 +488,7 @@ async function readEditorState(docArg) {
   const resolved = resolve(docArg);
   if (!existsSync(resolved) || !statSync(resolved).isFile()) fail(`文件不存在：${resolved}`);
   const sourcePath = realpathSync(resolved);
-  const { listSuggestions, listTasks } = await loadPlannersNoteModule('scripts/lib/review-queue.mjs');
+  const { listSuggestions, listTasks } = await loadPlannersNoteApi();
   const [{ suggestions }, { tasks }] = await Promise.all([
     listSuggestions(sourcePath),
     listTasks(sourcePath),
@@ -471,16 +525,7 @@ async function cmdSummary(docArg) {
     }));
   const verifyList = flags
     .filter((s) => s.status === 'checked')
-    .map((s) => ({
-      id: s.id,
-      exact: s.anchor?.exact ?? '',
-      headingPath: s.anchor?.headingPath ?? [],
-      prefix: s.anchor?.prefix ?? '',
-      suffix: s.anchor?.suffix ?? '',
-      reason: s.reason ?? '',
-      verifyHint: s.verifyHint ?? '',
-      status: s.status,
-    }));
+    .map(formatVerifyItem);
 
   process.stdout.write(`${JSON.stringify({
     ok: true,
@@ -496,16 +541,7 @@ async function cmdVerifyList(docArg) {
   const { sourcePath, suggestions } = await readEditorState(docArg);
   const items = suggestions
     .filter((s) => s.kind === 'flag' && s.status === 'checked')
-    .map((s) => ({
-      id: s.id,
-      exact: s.anchor?.exact ?? '',
-      headingPath: s.anchor?.headingPath ?? [],
-      prefix: s.anchor?.prefix ?? '',
-      suffix: s.anchor?.suffix ?? '',
-      reason: s.reason ?? '',
-      verifyHint: s.verifyHint ?? '',
-      status: s.status,
-    }));
+    .map(formatVerifyItem);
   process.stdout.write(`${JSON.stringify({ ok: true, doc_path: sourcePath, count: items.length, items }, null, 2)}\n`);
 }
 

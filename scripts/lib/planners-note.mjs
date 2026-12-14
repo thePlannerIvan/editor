@@ -14,7 +14,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const MODULE_NAME = 'planners-note';
-const PROBE = join('scripts', 'planners-note.mjs');
+export const PUBLIC_API_ENTRY = join('scripts', 'api.mjs');
+const CLI_ENTRY = join('scripts', 'planners-note.mjs');
 const RUNTIME_SKILL_ROOTS = [
   '.codex/skills',
   '.dsh/skills',
@@ -81,7 +82,9 @@ export function moduleCandidates(name = MODULE_NAME) {
 
 export function findModule(name = MODULE_NAME) {
   for (const candidate of moduleCandidates(name)) {
-    if (existsSync(join(candidate, PROBE))) return candidate;
+    if (existsSync(join(candidate, PUBLIC_API_ENTRY)) && existsSync(join(candidate, CLI_ENTRY))) {
+      return candidate;
+    }
   }
   return null;
 }
@@ -90,18 +93,27 @@ export function requireModule(name = MODULE_NAME) {
   const dir = findModule(name);
   if (dir) return dir;
   throw new Error(
-    `找不到依赖 Skill ${name}；请先运行：npx skills add https://github.com/thePlannerIvan/${name} --skill ${name}（或设 PLANNERS_MODULES_HOME）\n`
+    `找不到依赖 Skill ${name}（需含公开 ESM 入口 ${PUBLIC_API_ENTRY}）；请先运行：npx skills add https://github.com/thePlannerIvan/${name} --skill ${name}（或设 PLANNERS_MODULES_HOME）\n`
     + `已搜索路径：\n  ${moduleCandidates(name).join('\n  ')}`,
   );
 }
 
-export async function loadPlannersNoteModule(relPath) {
+export async function loadPlannersNoteApi() {
   const root = requireModule();
-  const full = join(root, relPath);
+  const full = join(root, PUBLIC_API_ENTRY);
   if (!existsSync(full)) {
-    throw new Error(`${MODULE_NAME} 缺少模块文件：${relPath}（${root}）`);
+    throw new Error(`${MODULE_NAME} 缺少公开 ESM API 入口：${PUBLIC_API_ENTRY}（${root}）`);
   }
   return import(pathToFileURL(full).href);
+}
+
+export function plannersNoteCliPath() {
+  const root = requireModule();
+  const full = join(root, CLI_ENTRY);
+  if (!existsSync(full)) {
+    throw new Error(`${MODULE_NAME} 缺少 CLI 入口：${CLI_ENTRY}（${root}）`);
+  }
+  return full;
 }
 
 const isCli = (() => {
@@ -116,8 +128,12 @@ const isCli = (() => {
 if (isCli && process.argv.includes('--check')) {
   const dir = findModule();
   if (!dir) {
-    console.error(requireModule());
+    try {
+      requireModule();
+    } catch (err) {
+      console.error(err.message);
+    }
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, module: MODULE_NAME, dir }, null, 2));
+  console.log(JSON.stringify({ ok: true, module: MODULE_NAME, dir, api: join(dir, PUBLIC_API_ENTRY) }, null, 2));
 }

@@ -76,7 +76,12 @@ async function main() {
   check('文档与领域词表门禁通过', hygiene.status === 0, (hygiene.stdout || hygiene.stderr || '').trim());
 
   const resolverCheck = runNode([join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs'), '--check']);
-  check('planners-note 模块定位成功', resolverCheck.status === 0, resolverCheck.stderr || resolverCheck.stdout);
+  const resolverJson = resolverCheck.status === 0 ? JSON.parse(resolverCheck.stdout) : null;
+  check(
+    'planners-note 模块定位成功并暴露唯一公开 ESM API 入口 (scripts/api.mjs)',
+    Boolean(resolverJson?.ok && typeof resolverJson.api === 'string' && resolverJson.api.endsWith(join('scripts', 'api.mjs'))),
+    resolverCheck.stderr || resolverCheck.stdout,
+  );
 
   const helpRes = runNode([PROOFREAD, '--help']);
   check('proofread.mjs --help 正常退出', helpRes.status === 0 && helpRes.stdout.includes('summary'));
@@ -93,10 +98,13 @@ async function main() {
     'reason',
     'direction',
     'default',
+    'detail',
+    '--dismiss',
+    'tasks --take',
   ];
   const missingHelpTokens = helpRequiredTokens.filter((token) => !helpOut.includes(token));
   check(
-    'proofread.mjs --help 输出 --data <json> 严格必填字段契约',
+    'proofread.mjs --help 输出 --data <json> 严格必填字段契约与 v2.0 协作提示',
     missingHelpTokens.length === 0,
     missingHelpTokens.length ? `missing tokens: ${missingHelpTokens.join(', ')}` : '',
   );
@@ -213,25 +221,153 @@ async function main() {
       check(`非法 l3[].nth（${label}）→ 拒绝`, l3NthRes.status !== 0 && /l3\s+l3-1\.nth\s+必须是非负整数/.test(`${l3NthRes.stdout}${l3NthRes.stderr}`), `${l3NthRes.stdout}${l3NthRes.stderr}`);
     }
 
-    // ---------- 推送进 Planners-note 并验证纯净无锚点 ----------
+    // ---------- 推送进 Planners-note 并验证纯净无锚点、detail 映射与 v2.0 紧凑回执 ----------
     const pushRes = runNode([PROOFREAD, 'push', '--data', dataPath, '--surface', '--json']);
     check('proofread push --surface 退出码 0', pushRes.status === 0, pushRes.stderr || pushRes.stdout);
     const pushed = pushRes.status === 0 ? JSON.parse(pushRes.stdout) : null;
-    check('推送返回结构化计数 (5 条 l1 含 2 处 all=6 个 replace, 2 条 l2, 1 条 l3)',
-      Boolean(pushed && pushed.ok && pushed.pushed.replace === 8 && pushed.pushed.flag === 1 && existsSync(pushed.surface_path)),
+    check('推送返回结构化计数 (5 条 l1 含 2 处 all=6 个 replace, 2 条 l2, 1 条 l3) 与 v2.0 紧凑回执',
+      Boolean(
+        pushed
+        && pushed.ok
+        && pushed.status === 'ok'
+        && pushed.partial === false
+        && Array.isArray(pushed.added)
+        && pushed.added.length === 9
+        && Array.isArray(pushed.dismissed)
+        && pushed.dismissed.length === 0
+        && Array.isArray(pushed.rejected)
+        && pushed.rejected.length === 0
+        && pushed.pushed.replace === 8
+        && pushed.pushed.flag === 1
+        && existsSync(pushed.surface_path),
+      ),
       pushRes.stdout);
+    check('pushed.added 均携带内联 resolved 定位与中性 detail 字段',
+      Boolean(
+        pushed?.added?.length === 9
+        && pushed.added.every((s) => s.resolved?.status === 'resolved'
+          && Number.isInteger(s.resolved.from)
+          && Number.isInteger(s.resolved.to)
+          && s.source === 'editor'
+          && typeof s.detail === 'string'),
+      ),
+      JSON.stringify(pushed?.added?.map((s) => ({ id: s.id, source: s.source, detail: s.detail, resolved: s.resolved }))));
+    const pushedFlag = pushed?.added?.find((s) => s.id === 'l3-1');
+    check(
+      'l3[].direction 经 editor 格式化为中性 detail（核查方向：...）',
+      pushedFlag?.kind === 'flag'
+        && pushedFlag?.detail === '核查方向：核对《关于费尔巴哈的提纲》中译本。',
+      JSON.stringify(pushedFlag),
+    );
     check('推送后原稿 .md 逐字节纯净无锚点', readFileSync(articlePath, 'utf8') === ARTICLE);
     check('reason 已清洗掉调试行号 (· L3)',
       pushed?.suggestions?.every((s) => !/·\s*L\d+/.test(s.reason || '') && !/\bL[123]\b/.test(s.reason || '')));
 
-    // ---------- Playwright 真实浏览器端到端审阅闭环 ----------
-    const { requireModule } = await import(pathToFileURL(join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs')).href);
+    // 验证已带「核查方向：」前缀的 direction 不会重复拼接前缀
+    const prefixedMdPath = join(workspace, 'prefixed.md');
+    writeFileSync(prefixedMdPath, '# 前缀幂等测试\n\n数据显示去年营收增长 300%。\n', 'utf8');
+    const prefixedDataPath = join(workspace, 'prefixed-data.json');
+    writeFileSync(prefixedDataPath, JSON.stringify({
+      article: { title: '前缀幂等测试', source: prefixedMdPath },
+      l1: [],
+      l2: [],
+      l3: [{
+        id: 'l3-prefixed',
+        level: '中',
+        context: '去年营收增长 300%',
+        reason: '口径需核实',
+        direction: '核查方向：核对年报原文',
+      }],
+    }), 'utf8');
+    const prefixedPushRes = runNode([PROOFREAD, 'push', '--data', prefixedDataPath, '--json']);
+    const prefixedPushed = prefixedPushRes.status === 0 ? JSON.parse(prefixedPushRes.stdout) : null;
+    check(
+      '已带「核查方向：」前缀的 l3[].direction 不重复拼接前缀',
+      prefixedPushRes.status === 0 && prefixedPushed?.added?.[0]?.detail === '核查方向：核对年报原文',
+      prefixedPushRes.stderr || prefixedPushRes.stdout,
+    );
+
+    // ---------- 公开 ESM API 接缝隔离 & partial/rejected 回执显式告警测试 ----------
+    const { loadPlannersNoteApi, plannersNoteCliPath, requireModule } = await import(
+      pathToFileURL(join(SKILL_DIR, 'scripts', 'lib', 'planners-note.mjs')).href
+    );
     const pmdRoot = requireModule();
-    const { startServer } = await import(pathToFileURL(join(pmdRoot, 'scripts', 'lib', 'server.mjs')).href);
+    const pmdCliPath = plannersNoteCliPath();
+    const pmdApi = await loadPlannersNoteApi();
+    const realApiHref = pathToFileURL(join(pmdRoot, 'scripts', 'api.mjs')).href;
+
+    const apiOnlyStubRoot = join(workspace, 'api-only-planners-note');
+    mkdirSync(join(apiOnlyStubRoot, 'scripts'), { recursive: true });
+    writeFileSync(join(apiOnlyStubRoot, 'scripts', 'planners-note.mjs'), '// stub cli marker only\n', 'utf8');
+    writeFileSync(join(apiOnlyStubRoot, 'scripts', 'api.mjs'), [
+      `import { parseDocument, maskInlineCodeSpans, resolveAmbientSession, listSuggestions, listTasks } from ${JSON.stringify(realApiHref)};`,
+      'export { parseDocument, maskInlineCodeSpans, resolveAmbientSession, listSuggestions, listTasks };',
+      'export async function pushSuggestions(_docPath, payload) {',
+      '  const items = Array.isArray(payload) ? payload : (payload?.suggestions ?? []);',
+      '  return {',
+      '    ok: false,',
+      '    status: "partial",',
+      '    partial: true,',
+      '    added: items.slice(0, 1).map((item) => ({',
+      '      id: item.id, kind: item.kind, source: item.source, status: "pending",',
+      '      resolved: { status: "resolved", from: item.from, to: item.to, tier: 1, confidence: 1 },',
+      '    })),',
+      '    dismissed: [],',
+      '    rejected: [{',
+      '      index: 1,',
+      '      id: items[1]?.id ?? "l3-1",',
+      '      code: "anchor_ambiguous",',
+      '      exact: items[1]?.exact ?? "",',
+      '      match_count: 2,',
+      '      candidates: [{ nth: 0, line: 3, context: "...示例..." }, { nth: 1, line: 9, context: "...示例..." }],',
+      '      message: "Simulated partial rejection from public api.mjs",',
+      '    }],',
+      '  };',
+      '}',
+      'export async function buildSurface() { throw new Error("buildSurface must not be called on partial rejection"); }',
+      '',
+    ].join('\n'), 'utf8');
+
+    const partialMdPath = join(workspace, 'partial.md');
+    writeFileSync(partialMdPath, '# 局部拒绝测试\n\n第一句能够平静的表达，第二句人是所有社会关系的总和。\n', 'utf8');
+    const partialDataPath = join(workspace, 'partial-data.json');
+    writeFileSync(partialDataPath, JSON.stringify({
+      article: { title: '局部拒绝测试', source: partialMdPath },
+      l1: [{ id: 'l1-ok', type: '的地得', before: '平静的表达', after: '平静地表达', note: '动词前用地' }],
+      l2: [],
+      l3: [{ id: 'l3-rej', level: '高', context: '人是所有社会关系的总和', reason: '核实译文', direction: '查中译本' }],
+    }), 'utf8');
+    const partialPushRes = runNode(
+      [PROOFREAD, 'push', '--data', partialDataPath, '--surface', '--json'],
+      { env: { ...process.env, PLANNERS_NOTE_HOME: apiOnlyStubRoot } },
+    );
+    check(
+      '仅暴露 scripts/api.mjs（无 scripts/lib/）时 proofread push 正常走公开接缝，且对 partial/rejected 回执显式报错并列出候选行号',
+      partialPushRes.status !== 0
+        && /l3-rej/.test(partialPushRes.stderr)
+        && /anchor_ambiguous/.test(partialPushRes.stderr)
+        && /partial/.test(partialPushRes.stderr)
+        && /nth=0@L3/.test(partialPushRes.stderr),
+      `status=${partialPushRes.status}\nstdout=${partialPushRes.stdout}\nstderr=${partialPushRes.stderr}`,
+    );
+
+    const apiOnlySummaryRes = runNode(
+      [PROOFREAD, 'summary', articlePath, '--json'],
+      { env: { ...process.env, PLANNERS_NOTE_HOME: apiOnlyStubRoot } },
+    );
+    check(
+      '仅暴露 scripts/api.mjs（无 scripts/lib/）时 proofread summary 正常读取旁路状态',
+      apiOnlySummaryRes.status === 0 && JSON.parse(apiOnlySummaryRes.stdout).counts.flag_total === 1,
+      apiOnlySummaryRes.stderr || apiOnlySummaryRes.stdout,
+    );
+
+    // ---------- Playwright 真实浏览器端到端审阅闭环 ----------
+    const { startServer, listSuggestions } = pmdApi;
 
     const srv = await startServer({ docPath: articlePath, port: 0, idleExitGraceMs: 0 });
     const pw = await loadPlaywright();
     const browser = await pw.chromium.launch({ headless: true });
+    let dispatchedFlagTask = null;
     try {
       const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
       await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
@@ -270,9 +406,9 @@ async function main() {
       await page.hover('.cm-pmd-flag[data-suggestion-id="l3-1"]');
       const pop3 = await page.evaluate(() => {
         const p = document.querySelector('#suggestionPopover');
-        return { hidden: p?.hidden, text: p?.innerText ?? '' };
+        return { hidden: p?.hidden, text: p?.innerText ?? '', buttons: p?.querySelectorAll('button').length ?? 0 };
       });
-      check('悬停存疑显示原因与核查方向', !pop3.hidden && pop3.text.includes('人的本质') && pop3.text.includes('核查方向'));
+      check('悬停存疑显示原因浮卡且零按钮', !pop3.hidden && pop3.text.includes('人的本质') && pop3.buttons === 0, JSON.stringify(pop3));
 
       // 3. 点绿采纳 l1-1, l1-2, l1-5, l2-2；点红驳回 l2-1；勾选存疑 l3-1 并派发查证
       await page.click('.cm-pmd-replace[data-suggestion-id="l1-1"] .cm-pmd-ins');
@@ -281,8 +417,8 @@ async function main() {
       await page.click('.cm-pmd-replace[data-suggestion-id="l2-2"] .cm-pmd-ins');
       await page.click('.cm-pmd-replace[data-suggestion-id="l2-1"] .cm-pmd-del');
       await page.click('.cm-pmd-flag-badge[data-suggestion-id="l3-1"]');
-      await page.waitForSelector('#reviewDock #verifyFlagsBtn');
-      await page.click('#reviewDock #verifyFlagsBtn');
+      await page.waitForSelector('#verifyFlagsBtn');
+      await page.click('#verifyFlagsBtn');
 
       await page.waitForFunction(() => {
         const txt = window.__plannersNoteApp.editor.getContent();
@@ -296,6 +432,19 @@ async function main() {
         const res = await fetch('/api/tasks').then((r) => r.json());
         return res.tasks.some((t) => t.kind === 'flag_verify');
       });
+      dispatchedFlagTask = await page.evaluate(async () => {
+        const res = await fetch('/api/tasks').then((r) => r.json());
+        return res.tasks.find((t) => t.kind === 'flag_verify') ?? null;
+      });
+      check(
+        '派发的 flag_verify 任务完整透传 editor 的 detail（核查方向：...）',
+        Boolean(
+          dispatchedFlagTask
+          && dispatchedFlagTask.items?.[0]?.detail === '核查方向：核对《关于费尔巴哈的提纲》中译本。'
+          && dispatchedFlagTask.text.includes('核查方向：核对《关于费尔巴哈的提纲》中译本。'),
+        ),
+        JSON.stringify(dispatchedFlagTask),
+      );
 
       const diskText = readFileSync(articlePath, 'utf8');
       check('落盘纯净 .md 包含点绿修改且保留未点(l1-3)/点红(l2-1)/代码块',
@@ -307,27 +456,66 @@ async function main() {
           && diskText.includes('这是一件很重要的**加粗**事情')
           && diskText.includes('// 代码块里的 波色因 不应被校对改动')
           && !diskText.includes('<!-- b:'));
+
+      // 通过内核公开 /api/sync compare: true 构造真实的 source=external 冲突（不改动磁盘 .md）
+      const compareRes = await page.evaluate(async (altContent) => {
+        const r = await fetch('/api/sync', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ content: altContent, compare: true }),
+        });
+        return r.json();
+      }, diskText.replace('无序列表第一项', '外部冲突第一项'));
+      check(
+        '内核 compare 模式产生真实 source=external 合并冲突且原稿 .md 不变',
+        Boolean(
+          compareRes?.ok
+          && compareRes.conflicts?.some((c) => c.source === 'external')
+          && readFileSync(articlePath, 'utf8') === diskText,
+        ),
+        JSON.stringify(compareRes),
+      );
     } finally {
       await browser.close();
       await srv.close();
     }
 
+    const allStored = await listSuggestions(articlePath);
+    check(
+      '旁路队列中确含内核 source=external 冲突供 summary/status 排除验证',
+      allStored.suggestions.some((s) => s.source === 'external'),
+    );
+
     // ---------- summary & verify-list CLI ----------
     const sumRes = runNode([PROOFREAD, 'summary', articlePath, '--json']);
     check('proofread summary 退出码 0', sumRes.status === 0, sumRes.stderr || sumRes.stdout);
     const sum = sumRes.status === 0 ? JSON.parse(sumRes.stdout) : null;
-    equal('summary 统计准确 (accepted=4, rejected=1, pending=3, flag_checked=1)',
+    equal('summary 统计准确 (accepted=4, rejected=1, pending=3, flag_checked=1，已排除 external 冲突)',
       sum ? [sum.counts.accepted, sum.counts.rejected, sum.counts.pending, sum.counts.flag_checked] : null,
       [4, 1, 3, 1]);
     check('summary 包含被驳回建议用于风格记忆判断',
       Boolean(sum?.rejected_items?.some((r) => r.id === 'l2-1')));
+    check(
+      'summary.verify_list 读回 detail 与去前缀 direction',
+      Boolean(
+        sum?.verify_list?.some((it) => it.id === 'l3-1'
+          && it.detail === '核查方向：核对《关于费尔巴哈的提纲》中译本。'
+          && it.direction === '核对《关于费尔巴哈的提纲》中译本。'),
+      ),
+      JSON.stringify(sum?.verify_list),
+    );
 
     const verifyRes = runNode([PROOFREAD, '--verify-list', articlePath, '--json']);
-    check('proofread --verify-list 返回勾选的存疑项与核查方向',
-      verifyRes.status === 0 && JSON.parse(verifyRes.stdout).items.some((it) => it.id === 'l3-1' && it.verifyHint.includes('费尔巴哈')));
+    const verifyJson = verifyRes.status === 0 ? JSON.parse(verifyRes.stdout) : null;
+    check('proofread --verify-list 返回勾选的存疑项、detail 与 direction',
+      Boolean(
+        verifyJson?.items?.some((it) => it.id === 'l3-1'
+          && it.detail === '核查方向：核对《关于费尔巴哈的提纲》中译本。'
+          && it.direction === '核对《关于费尔巴哈的提纲》中译本。'),
+      ),
+      verifyRes.stderr || verifyRes.stdout);
 
-    // ---------- 查证回流：补推 source=agent 建议、排除 source=external 冲突、显式消标 flag 与 status 子命令 ----------
-    const pmdCliPath = join(pmdRoot, 'scripts', 'planners-note.mjs');
+    // ---------- 查证回流：补推规范 v2.0 source=agent 建议、显式消标 flag 与 status 子命令 ----------
     const followupPayloadPath = join(workspace, 'followup.json');
     writeFileSync(followupPayloadPath, JSON.stringify({
       suggestions: [
@@ -335,22 +523,14 @@ async function main() {
           id: 'followup-agent-1',
           kind: 'replace',
           source: 'agent',
-          anchor: { exact: '投放成本很低' },
+          exact: '投放成本很低',
           replacement: '获客投放成本很低',
           reason: '查证后补充口径限定',
-        },
-        {
-          id: 'external-conflict-1',
-          kind: 'replace',
-          source: 'external',
-          anchor: { exact: '无序列表第一项' },
-          replacement: '外部冲突第一项',
-          reason: '3-way merge conflict',
         },
       ],
     }), 'utf8');
     const followupPush = runNode([pmdCliPath, 'suggest', articlePath, '--file', followupPayloadPath, '--dismiss', 'l3-1']);
-    check('planners-note suggest 支持补推查证建议并同步 --dismiss 清除已核实无误的 flag', followupPush.status === 0, followupPush.stderr || followupPush.stdout);
+    check('planners-note suggest 支持规范 v2.0 载荷补推查证建议并同步 --dismiss 清除已核实无误的 flag', followupPush.status === 0, followupPush.stderr || followupPush.stdout);
 
     const statusRes = runNode([PROOFREAD, 'status', articlePath, '--json']);
     check('proofread status 子命令正常退出', statusRes.status === 0, statusRes.stderr || statusRes.stdout);
